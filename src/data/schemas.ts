@@ -1,121 +1,143 @@
-import { z } from 'zod';
+import {
+  _default as withDefault,
+  array,
+  boolean,
+  enum as enumeration,
+  int,
+  maxLength,
+  maximum,
+  minimum,
+  nonnegative,
+  number,
+  object,
+  optional,
+  positive,
+  record,
+  string,
+  type infer as Infer,
+} from 'zod/mini';
 
-/** Bump when any persisted shape changes; drives migrations in migrations.ts. */
-export const SCHEMA_VERSION = 1;
+export const ThemeId = enumeration(['cyberpunk', 'gameboy', 'c64', 'amber']);
+export type ThemeId = Infer<typeof ThemeId>;
 
-export const ThemeId = z.enum(['cyberpunk', 'gameboy', 'c64', 'amber']);
-export type ThemeId = z.infer<typeof ThemeId>;
-
-export const SkinId = z.enum(['console', 'launcher']);
-export type SkinId = z.infer<typeof SkinId>;
+export const SkinId = enumeration(['console', 'launcher']);
+export type SkinId = Infer<typeof SkinId>;
 
 /** Console housing shapes (gamepad mode). See docs/01 §4. */
-export const ShellId = z.enum(['brick', 'slim', 'wide', 'tv']);
-export type ShellId = z.infer<typeof ShellId>;
+export const ShellId = enumeration(['brick', 'slim', 'wide', 'tv']);
+export type ShellId = Infer<typeof ShellId>;
 
-export const SettingsSchema = z.object({
-  theme: ThemeId.default('cyberpunk'),
-  skin: SkinId.default('launcher'),
-  shell: ShellId.default('brick'),
-  screenFx: z
-    .object({
-      mode: z.enum(['off', 'css', 'full']).default('css'),
-      intensity: z.number().min(0).max(1).default(0.6),
-    })
-    .default({ mode: 'css', intensity: 0.6 }),
-  audio: z
-    .object({
-      master: z.number().min(0).max(1).default(0.7),
-      sfx: z.boolean().default(true),
-      music: z.boolean().default(true),
-      muteOnBlur: z.boolean().default(true),
-    })
-    .default({ master: 0.7, sfx: true, music: true, muteOnBlur: true }),
-  controls: z
-    .object({
-      touchLayout: z.enum(['right', 'left']).default('right'),
-      tilt: z.boolean().default(false),
-      haptics: z.boolean().default(true),
+export const SettingsSchema = object({
+  theme: withDefault(ThemeId, 'cyberpunk'),
+  skin: withDefault(SkinId, 'launcher'),
+  shell: withDefault(ShellId, 'brick'),
+  screenFx: withDefault(
+    object({
+      mode: withDefault(enumeration(['off', 'css', 'full']), 'css'),
+      intensity: withDefault(number().check(minimum(0), maximum(1)), 0.6),
+    }),
+    { mode: 'css', intensity: 0.6 },
+  ),
+  audio: withDefault(
+    object({
+      master: withDefault(number().check(minimum(0), maximum(1)), 0.7),
+      sfx: withDefault(boolean(), true),
+      music: withDefault(boolean(), true),
+      muteOnBlur: withDefault(boolean(), true),
+    }),
+    { master: 0.7, sfx: true, music: true, muteOnBlur: true },
+  ),
+  controls: withDefault(
+    object({
+      touchLayout: withDefault(enumeration(['right', 'left']), 'right'),
+      tilt: withDefault(boolean(), false),
+      haptics: withDefault(boolean(), true),
       /** On-screen control opacity so they obscure the play field less. */
-      touchOpacity: z.number().min(0.3).max(1).default(0.9),
+      touchOpacity: withDefault(number().check(minimum(0.3), maximum(1)), 0.9),
       /** On-screen control size multiplier (compact ↔ large). */
-      touchScale: z.number().min(0.8).max(1.3).default(1),
-    })
-    .default({
+      touchScale: withDefault(number().check(minimum(0.8), maximum(1.3)), 1),
+    }),
+    {
       touchLayout: 'right',
       tilt: false,
       haptics: true,
       touchOpacity: 0.9,
       touchScale: 1,
+    },
+  ),
+  a11y: withDefault(
+    object({
+      reducedMotion: withDefault(boolean(), false),
+      highContrast: withDefault(boolean(), false),
+      colorblind: withDefault(enumeration(['off', 'protan', 'deutan', 'tritan']), 'off'),
+      largeTargets: withDefault(boolean(), false),
     }),
-  a11y: z
-    .object({
-      reducedMotion: z.boolean().default(false),
-      highContrast: z.boolean().default(false),
-      colorblind: z.enum(['off', 'protan', 'deutan', 'tritan']).default('off'),
-      largeTargets: z.boolean().default(false),
-    })
-    .default({ reducedMotion: false, highContrast: false, colorblind: 'off', largeTargets: false }),
-  locale: z.enum(['en', 'de']).default('en'),
+    { reducedMotion: false, highContrast: false, colorblind: 'off', largeTargets: false },
+  ),
+  locale: withDefault(enumeration(['en', 'de']), 'en'),
   /** Desktop key rebindings: action name → KeyboardEvent.code override (empty = defaults). */
-  keyBindings: z.record(z.string(), z.string()).default({}),
-  bios: z.object({ showEachLaunch: z.boolean().default(false) }).default({ showEachLaunch: false }),
+  keyBindings: withDefault(record(string(), string()), {}),
+  bios: withDefault(object({ showEachLaunch: withDefault(boolean(), false) }), {
+    showEachLaunch: false,
+  }),
 });
-export type Settings = z.infer<typeof SettingsSchema>;
+export type Settings = Infer<typeof SettingsSchema>;
 
-export const ProfileSchema = z.object({
-  xp: z.number().int().nonnegative().default(0),
-  level: z.number().int().positive().default(1),
-  tokens: z.number().int().nonnegative().default(0),
-  unlocks: z.array(z.string()).default([]),
-  stats: z
-    .object({
-      gamesPlayed: z.number().int().nonnegative().default(0),
-      totalScore: z.number().int().nonnegative().default(0),
-      playTimeMs: z.number().nonnegative().default(0),
-      perGamePlays: z.record(z.string(), z.number()).default({}),
-    })
-    .default({ gamesPlayed: 0, totalScore: 0, playTimeMs: 0, perGamePlays: {} }),
+export const ProfileSchema = object({
+  xp: withDefault(int().check(nonnegative()), 0),
+  level: withDefault(int().check(positive()), 1),
+  tokens: withDefault(int().check(nonnegative()), 0),
+  unlocks: withDefault(array(string()), []),
+  stats: withDefault(
+    object({
+      gamesPlayed: withDefault(int().check(nonnegative()), 0),
+      totalScore: withDefault(int().check(nonnegative()), 0),
+      playTimeMs: withDefault(number().check(nonnegative()), 0),
+      perGamePlays: withDefault(record(string(), number()), {}),
+    }),
+    { gamesPlayed: 0, totalScore: 0, playTimeMs: 0, perGamePlays: {} },
+  ),
 });
-export type Profile = z.infer<typeof ProfileSchema>;
+export type Profile = Infer<typeof ProfileSchema>;
 
-export const GameScoresSchema = z.object({
-  best: z.number().default(0),
-  lastPlayed: z.number().default(0),
-  history: z.array(z.object({ score: z.number(), at: z.number() })).default([]),
-  custom: z.record(z.string(), z.number()).optional(),
+export const GameScoresSchema = object({
+  best: withDefault(number(), 0),
+  lastPlayed: withDefault(number(), 0),
+  history: withDefault(array(object({ score: number(), at: number() })), []),
+  custom: optional(record(string(), number())),
 });
-export type GameScores = z.infer<typeof GameScoresSchema>;
+export type GameScores = Infer<typeof GameScoresSchema>;
 
-export const AchievementsSchema = z.object({
-  unlocked: z.record(z.string(), z.number()).default({}),
-  progress: z.record(z.string(), z.number()).default({}),
+export const AchievementsSchema = object({
+  unlocked: withDefault(record(string(), number()), {}),
+  progress: withDefault(record(string(), number()), {}),
 });
-export type Achievements = z.infer<typeof AchievementsSchema>;
+export type Achievements = Infer<typeof AchievementsSchema>;
 
 /** Local leaderboard per game — top entries with a player-entered name. */
-export const LeaderboardSchema = z.object({
-  entries: z.array(z.object({ name: z.string(), score: z.number(), at: z.number() })).default([]),
+export const LeaderboardSchema = object({
+  entries: withDefault(array(object({ name: string(), score: number(), at: number() })), []),
 });
-export type Leaderboard = z.infer<typeof LeaderboardSchema>;
+export type Leaderboard = Infer<typeof LeaderboardSchema>;
 
 /** Lightweight player prefs: favorite games + which tutorials have been seen. */
-export const PrefsSchema = z.object({
-  favorites: z.array(z.string()).default([]),
-  tutorialsSeen: z.array(z.string()).default([]),
+export const PrefsSchema = object({
+  favorites: withDefault(array(string()), []),
+  tutorialsSeen: withDefault(array(string()), []),
   /** First-run app onboarding completed (bump the suffix to re-show after a redesign). */
-  onboardedV1: z.boolean().default(false),
+  onboardedV1: withDefault(boolean(), false),
   /** Last name typed on a leaderboard entry (prefilled next time; part of backups). */
-  playerName: z.string().max(8).default(''),
+  playerName: withDefault(string().check(maxLength(8)), ''),
 });
-export type Prefs = z.infer<typeof PrefsSchema>;
+export type Prefs = Infer<typeof PrefsSchema>;
 
-export const DailySchema = z.object({
-  lastPlayedDate: z.string().default(''),
-  streak: z.number().int().nonnegative().default(0),
-  bestStreak: z.number().int().nonnegative().default(0),
-  results: z
-    .record(z.string(), z.object({ gameId: z.string(), score: z.number(), modifier: z.string() }))
-    .default({}),
+export const DailySchema = object({
+  lastPlayedDate: withDefault(string(), ''),
+  streak: withDefault(int().check(nonnegative()), 0),
+  bestStreak: withDefault(int().check(nonnegative()), 0),
+  results: withDefault(
+    record(string(), object({ gameId: string(), score: number(), modifier: string() })),
+    {},
+  ),
 });
-export type Daily = z.infer<typeof DailySchema>;
+export type Daily = Infer<typeof DailySchema>;

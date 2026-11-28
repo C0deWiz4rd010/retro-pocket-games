@@ -15,7 +15,7 @@ for (const skin of ['launcher', 'console']) {
       await page.setViewportSize(size);
       await seedApp(page, { settings: { skin }, skipIntro: true });
       await bootApp(page);
-      await launchGame(page, 'tetris'); // D-pad + two action buttons
+      await launchGame(page, 'tetris', false); // D-pad + two action buttons
 
       const boxes = await page.evaluate(() => {
         const rect = (e: Element): Box => {
@@ -51,4 +51,33 @@ for (const skin of ['launcher', 'console']) {
       expect(boxes.dpad!.right).toBeLessThanOrEqual(boxes.actions!.left + 1);
     });
   }
+}
+
+for (const shell of ['brick', 'slim', 'wide', 'tv'] as const) {
+  test('console control and safe area fit the ' + shell + ' shell', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await seedApp(page, {
+      settings: {
+        skin: 'console',
+        shell,
+        controls: { touchLayout: 'left', touchScale: 1.2 },
+        a11y: { reducedMotion: true, highContrast: true, largeTargets: true },
+      },
+      skipIntro: true,
+    });
+    await bootApp(page);
+    await expect(page.locator('html')).toHaveAttribute('data-shell', shell);
+    await launchGame(page, 'minesweeper', false);
+    await expect(page.locator('.touch-assist')).toBeInViewport({ ratio: 1 });
+    await expect(page.locator('.hud')).toBeInViewport({ ratio: 1 });
+    const canvas = await page.locator('canvas').boundingBox();
+    expect(canvas).not.toBeNull();
+    await page.mouse.click(canvas!.x + canvas!.width / 2, canvas!.y + canvas!.height / 2);
+    await expect(page.locator('.hud__score')).not.toHaveText('0');
+    await page
+      .locator('.hud')
+      .getByRole('button', { name: 'Pause', exact: true })
+      .click({ timeout: 7500 });
+    await expect(page.getByRole('dialog')).toBeVisible();
+  });
 }

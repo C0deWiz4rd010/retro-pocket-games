@@ -4,12 +4,6 @@ import { el } from '@utils/dom';
 const BASE = import.meta.env.BASE_URL;
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
-/** Resolve a catalog glyph to its bundled OpenMoji SVG URL, or null for non-emoji monograms. */
-export function emojiSrc(glyph: string): string | null {
-  const file = EMOJI_MAP[glyph];
-  return file ? `${BASE}emoji/${file}` : null;
-}
-
 /**
  * Render a catalog glyph: a crisp OpenMoji SVG image when the glyph is a known emoji, otherwise
  * the raw text (used by lettered monogram covers like "PD"). Sizing follows the parent's

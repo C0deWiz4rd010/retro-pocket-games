@@ -1,6 +1,11 @@
 import { defineConfig } from '@playwright/test';
 
-const PORT = 4173;
+const PORT = Number(process.env.PW_PORT ?? 4173);
+const browserName =
+  process.env.PW_ENGINE === 'firefox' || process.env.PW_ENGINE === 'webkit'
+    ? process.env.PW_ENGINE
+    : 'chromium';
+const url = 'http://127.0.0.1:' + PORT + '/retro-pocket-games/';
 
 export default defineConfig({
   testDir: './e2e',
@@ -9,16 +14,20 @@ export default defineConfig({
   workers: 1,
   reporter: [['list']],
   use: {
-    baseURL: `http://localhost:${PORT}/retro-pocket-games/`,
-    // System Chrome: no separate browser download needed. Override with PW_CHANNEL="" in CI.
-    channel: process.env.PW_CHANNEL === undefined ? 'chrome' : process.env.PW_CHANNEL || undefined,
-    launchOptions: {
-      args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'],
-    },
+    baseURL: url,
+    browserName,
+    channel:
+      browserName === 'chromium' ? (process.env.PW_CHANNEL ?? 'chrome') || undefined : undefined,
+    launchOptions:
+      browserName === 'chromium'
+        ? {
+            args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'],
+          }
+        : undefined,
   },
   webServer: {
-    command: `npm run build && npx vite preview --port ${PORT} --strictPort`,
-    url: `http://localhost:${PORT}/retro-pocket-games/`,
+    command: 'npm run build && npx vite preview --host 127.0.0.1 --port ' + PORT + ' --strictPort',
+    url,
     reuseExistingServer: true,
     timeout: 240_000,
   },

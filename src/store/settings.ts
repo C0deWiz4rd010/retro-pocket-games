@@ -34,21 +34,21 @@ let persistTimer = 0;
 function persistSoon(s: Settings): void {
   pending = s;
   window.clearTimeout(persistTimer);
-  persistTimer = window.setTimeout(flushSettings, 300);
+  persistTimer = window.setTimeout(() => void flushSettings(), 300);
 }
-function flushSettings(): void {
+export async function flushSettings(): Promise<void> {
   window.clearTimeout(persistTimer);
   if (!pending) return;
   const s = pending;
   pending = null;
-  void write('settings', '_', s);
+  await write('settings', '_', s);
 }
 // Never lose the last change when the tab is hidden or closed.
 if (typeof document !== 'undefined') {
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'hidden') flushSettings();
+    if (document.visibilityState === 'hidden') void flushSettings();
   });
-  window.addEventListener('pagehide', flushSettings);
+  window.addEventListener('pagehide', () => void flushSettings());
 }
 
 /** Side-effect hooks fired after each settings change (music sync, CRT shader, ...). */

@@ -39,6 +39,9 @@ export default function createGame(ctx: GameContext): Game {
   let lives = 3;
   let time = 45;
   let streak = 0;
+  let solved = 0;
+  let bestStreak = 0;
+  let over = false;
   let shownAt = ctx.timers.now() * 1000; // Feature: speed bonus
   let problem = makeProblem();
   const labels: Text[] = [];
@@ -72,14 +75,17 @@ export default function createGame(ctx: GameContext): Game {
     }
     const choices = new Set<number>([answer]);
     while (choices.size < 3) choices.add(Math.max(0, answer + ctx.rng.int(-10, 10) || answer + 1));
-    return { label, answer, choices: [...choices].sort(() => ctx.rng.next() - 0.5) };
+    return { label, answer, choices: ctx.rng.shuffle([...choices]) };
   }
 
   function choose(i: number): void {
+    if (over) return;
     const picked = problem.choices[i];
     if (picked === undefined) return;
     if (picked === problem.answer) {
+      solved++;
       streak++;
+      bestStreak = Math.max(bestStreak, streak);
       const speed = Math.max(0, 70 - Math.round((ctx.timers.now() * 1000 - shownAt) / 40)); // faster = more
       score += 80 + streak * 20 + speed;
       time = Math.min(60, time + 1); // Feature: correct answers add a little time
@@ -97,7 +103,7 @@ export default function createGame(ctx: GameContext): Game {
       ctx.fx.screenShake(4, 0.12);
       ctx.hud.setLives(lives);
       if (lives <= 0) {
-        ctx.gameOver(score, { solved: Math.floor(score / 100) });
+        finish();
         return;
       }
     }
@@ -116,6 +122,11 @@ export default function createGame(ctx: GameContext): Game {
     else if (a === 'up' || a === 'a') choose(1);
     else if (a === 'right' || a === 'b') choose(2);
   });
+
+  function finish(): void {
+    over = true;
+    ctx.gameOver(score, { solved, streak: bestStreak });
+  }
 
   function draw(): void {
     labels.forEach((l) => l.destroy());
@@ -143,9 +154,10 @@ export default function createGame(ctx: GameContext): Game {
   draw();
   return {
     update(dt) {
+      if (over) return;
       time -= dt;
       ctx.hud.setLabel(`${Math.ceil(Math.max(0, time))}s`);
-      if (time <= 0) ctx.gameOver(score, { solved: Math.floor(score / 100), streak });
+      if (time <= 0) finish();
     },
     destroy() {
       offTap();

@@ -7,6 +7,7 @@ type InputEvents = {
   /** Keyboard-driven aim cursor for pointer-only games (visible once first used). */
   cursor: { x: number; y: number };
   down: Action;
+  letter: string;
   up: Action;
   swipe: Dir;
   tap: { x: number; y: number };
@@ -58,7 +59,7 @@ const GAMEPAD_BUTTONS: Record<number, Action> = {
  * press()/release(); the host wires pointer events for swipe/tap/pointer. See docs/03 §7.
  */
 export class InputManager extends Emitter<InputEvents> {
-  private pressed = new Set<Action>();
+  private pressed = new Map<Action, Set<string>>();
   private gpDirPrev = new Set<Action>();
   private gpDirNow = new Set<Action>();
   /** Connected gamepads; the per-frame poll is skipped entirely while this is 0. */
@@ -71,8 +72,14 @@ export class InputManager extends Emitter<InputEvents> {
   });
 
   // pointer/swipe tracking
-  private pStart: { x: number; y: number; t: number } | null = null;
-  private pDown = false;
+  private pointer: {
+    id: number;
+    x: number;
+    y: number;
+    t: number;
+    lastX: number;
+    lastY: number;
+  } | null = null;
   /** While blocked (paused / overlay / countdown) only the 'pause' action reaches listeners. */
   private blocked = false;
 
@@ -80,15 +87,28 @@ export class InputManager extends Emitter<InputEvents> {
   private pauseHandlers: (() => void)[] = [];
   // Set when a game reads held keys directly (isDown/axis) instead of listening for events.
   private polled = false;
+  private keyboardAim = false;
   private cursor = { x: 180, y: 320 };
   private cursorUsed = false;
   private bounds = { w: 360, h: 640 };
 
   private onKeyDown = (e: KeyboardEvent): void => {
+    if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey) return;
     const a = this.keyMap[e.code];
+    const target = e.target instanceof Element ? e.target : null;
+    if (
+      target?.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"])')
+    )
+      return;
+    if (a !== 'pause' && (this.blocked || target?.closest('button, a[href]'))) return;
+    if (a !== 'pause' && this.listenerCount('letter') && /^[a-z]$/i.test(e.key)) {
+      if (!e.repeat) this.emit('letter', e.key.toUpperCase());
+      e.preventDefault();
+      return;
+    }
     if (!a) return;
     e.preventDefault();
-    if (!e.repeat) this.press(a);
+    if (!e.repeat) this.press(a, e.code);
   };
   private onPadConnected = (): void => {
     this.padCount++;
@@ -101,13 +121,12 @@ export class InputManager extends Emitter<InputEvents> {
   private onVisibility = (): void => {
     if (document.visibilityState === 'hidden') this.releaseAll();
   };
-  private onPointerCancel = (): void => {
-    this.pDown = false;
-    this.pStart = null;
+  private onPointerCancel = (e: PointerEvent): void => {
+    if (this.pointer?.id === e.pointerId) this.releasePointer();
   };
   private onKeyUp = (e: KeyboardEvent): void => {
     const a = this.keyMap[e.code];
-    if (a) this.release(a);
+    if (a) this.release(a, e.code);
   };
 
   attach(
@@ -119,6 +138,7 @@ export class InputManager extends Emitter<InputEvents> {
     window.addEventListener('keyup', this.onKeyUp);
     canvas.addEventListener('pointerdown', this.onPointerDown);
     canvas.addEventListener('pointermove', this.onPointerMove);
+    canvas.addEventListener('lostpointercapture', this.onPointerCancel);
     window.addEventListener('pointerup', this.onPointerUp);
     window.addEventListener('pointercancel', this.onPointerCancel);
     window.addEventListener('blur', this.onBlur);
@@ -129,7 +149,12 @@ export class InputManager extends Emitter<InputEvents> {
     this.padCount = [...(navigator.getGamepads?.() ?? [])].filter(Boolean).length;
   }
 
-  configure(opts: { keyMap?: Record<string, Action>; gamepadDeadzone?: number }): void {
+  configure(opts: {
+    keyMap?: Record<string, Action>;
+    gamepadDeadzone?: number;
+    keyboardAim?: boolean;
+  }): void {
+    this.keyboardAim = opts.keyboardAim ?? false;
     if (opts.keyMap) this.keyMap = { ...DEFAULT_KEY_MAP, ...opts.keyMap };
     if (opts.gamepadDeadzone !== undefined) this.gamepadDeadzone = opts.gamepadDeadzone;
   }
@@ -139,6 +164,7 @@ export class InputManager extends Emitter<InputEvents> {
     window.removeEventListener('keyup', this.onKeyUp);
     canvas.removeEventListener('pointerdown', this.onPointerDown);
     canvas.removeEventListener('pointermove', this.onPointerMove);
+    canvas.removeEventListener('lostpointercapture', this.onPointerCancel);
     window.removeEventListener('pointerup', this.onPointerUp);
     window.removeEventListener('pointercancel', this.onPointerCancel);
     window.removeEventListener('blur', this.onBlur);
@@ -146,6 +172,11 @@ export class InputManager extends Emitter<InputEvents> {
     window.removeEventListener('gamepadconnected', this.onPadConnected);
     window.removeEventListener('gamepaddisconnected', this.onPadDisconnected);
     this.pressed.clear();
+    this.gpDirPrev.clear();
+    this.gpDirNow.clear();
+    this.pauseHandlers = [];
+    this.pointer = null;
+    this.polled = false;
     this.blocked = false;
     this.clear();
   }
@@ -154,17 +185,16 @@ export class InputManager extends Emitter<InputEvents> {
   setBlocked(blocked: boolean): void {
     if (this.blocked === blocked) return;
     this.blocked = blocked;
-    if (blocked) {
-      this.releaseAll();
-      this.pDown = false;
-      this.pStart = null;
-    }
+    if (blocked) this.releaseAll(true);
   }
 
   /** Release every held action (blur, visibility change, pause) so inputs never get stuck. */
-  releaseAll(): void {
-    for (const a of [...this.pressed]) this.release(a);
-    this.gpDirPrev.clear();
+  releaseAll(keepPause = false): void {
+    for (const [action, sources] of this.pressed) {
+      if (keepPause && action === 'pause') continue;
+      for (const source of sources) this.release(action, source);
+    }
+    this.releasePointer();
   }
 
   /** Register the host's pause handler (fires for Esc/P/gamepad Start even while blocked). */
@@ -185,36 +215,42 @@ export class InputManager extends Emitter<InputEvents> {
    * stays playable with a keyboard or gamepad.
    */
   private cursorMode(): boolean {
-    return !this.polled && this.listenerCount('down') === 0;
+    return this.keyboardAim || (!this.polled && this.listenerCount('down') === 0);
   }
 
-  press(a: Action): void {
-    if (a === 'pause') {
-      if (!this.pressed.has(a)) {
-        this.pressed.add(a);
-        for (const fn of this.pauseHandlers) fn();
-      }
+  press(a: Action, source = 'virtual'): void {
+    if (this.blocked && a !== 'pause') return;
+    const sources = this.pressed.get(a);
+    if (sources) {
+      sources.add(source);
       return;
     }
-    if (this.blocked) return;
-    if (this.pressed.has(a)) return;
-    this.pressed.add(a);
-    this.emit('down', a);
+    this.pressed.set(a, new Set([source]));
+    if (a === 'pause') {
+      for (const fn of this.pauseHandlers) fn();
+      return;
+    }
     if ((a === 'a' || a === 'start') && this.cursorMode()) {
       this.cursorUsed = true;
       this.emit('cursor', { ...this.cursor });
       this.emit('pointermove', { ...this.cursor, down: true });
       this.emit('tap', { ...this.cursor });
+    } else {
+      this.emit('down', a);
     }
   }
 
-  release(a: Action): void {
-    if (!this.pressed.has(a)) return;
+  release(a: Action, source = 'virtual'): void {
+    const sources = this.pressed.get(a);
+    if (!sources?.delete(source) || sources.size) return;
     this.pressed.delete(a);
     if (a === 'pause') return;
-    this.emit('up', a);
-    if ((a === 'a' || a === 'start') && this.cursorUsed && this.cursorMode())
-      this.emit('pointermove', { ...this.cursor, down: false });
+    if ((a === 'a' || a === 'start') && this.cursorUsed && this.cursorMode()) {
+      if (!this.pressed.has('a') && !this.pressed.has('start'))
+        this.emit('pointermove', { ...this.cursor, down: false });
+    } else {
+      this.emit('up', a);
+    }
   }
 
   /** Advance the aim cursor while a direction is held. Call once per frame from the host. */
@@ -245,7 +281,7 @@ export class InputManager extends Emitter<InputEvents> {
   }
 
   private releaseGamepad(): void {
-    for (const a of this.gpDirPrev) this.release(a);
+    for (const a of this.gpDirPrev) this.release(a, 'gamepad');
     this.gpDirPrev.clear();
   }
 
@@ -267,37 +303,49 @@ export class InputManager extends Emitter<InputEvents> {
       if (ay < -this.gamepadDeadzone) now.add('up');
       else if (ay > this.gamepadDeadzone) now.add('down');
     }
-    for (const a of now) if (!this.gpDirPrev.has(a)) this.press(a);
-    for (const a of this.gpDirPrev) if (!now.has(a)) this.release(a);
+    for (const a of now) if (!this.gpDirPrev.has(a)) this.press(a, 'gamepad');
+    for (const a of this.gpDirPrev) if (!now.has(a)) this.release(a, 'gamepad');
     // Swap buffers instead of allocating a fresh Set every frame.
     this.gpDirNow = this.gpDirPrev;
     this.gpDirPrev = now;
   }
 
   private onPointerDown = (e: PointerEvent): void => {
-    if (this.blocked) return;
-    this.cursorUsed = false; // the player is using a pointer again
-    this.pDown = true;
-    this.pStart = { x: e.clientX, y: e.clientY, t: performance.now() };
-    const v = this.toVirtual(e.clientX, e.clientY);
-    this.emit('pointermove', { ...v, down: true });
+    if (this.blocked || this.pointer || e.button !== 0) return;
+    this.cursorUsed = false;
+    this.pointer = {
+      id: e.pointerId,
+      x: e.clientX,
+      y: e.clientY,
+      t: performance.now(),
+      lastX: e.clientX,
+      lastY: e.clientY,
+    };
+    try {
+      (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+    } catch {
+      // Window-level pointerup still releases the gesture if capture is unavailable.
+    }
+    this.emit('pointermove', { ...this.toVirtual(e.clientX, e.clientY), down: true });
   };
 
   private onPointerMove = (e: PointerEvent): void => {
-    if (this.blocked) return;
-    const v = this.toVirtual(e.clientX, e.clientY);
-    this.emit('pointermove', { ...v, down: this.pDown });
+    if (this.blocked || (this.pointer && this.pointer.id !== e.pointerId)) return;
+    if (this.pointer) {
+      this.pointer.lastX = e.clientX;
+      this.pointer.lastY = e.clientY;
+    }
+    this.emit('pointermove', { ...this.toVirtual(e.clientX, e.clientY), down: !!this.pointer });
   };
 
   private onPointerUp = (e: PointerEvent): void => {
-    if (this.blocked || !this.pStart) {
-      this.pStart = null;
-      this.pDown = false;
-      return;
-    }
-    const dx = e.clientX - this.pStart.x;
-    const dy = e.clientY - this.pStart.y;
-    const dt = performance.now() - this.pStart.t;
+    const pointer = this.pointer;
+    if (!pointer || pointer.id !== e.pointerId) return;
+    pointer.lastX = e.clientX;
+    pointer.lastY = e.clientY;
+    const dx = e.clientX - pointer.x;
+    const dy = e.clientY - pointer.y;
+    const dt = performance.now() - pointer.t;
     const adx = Math.abs(dx);
     const ady = Math.abs(dy);
     if (Math.max(adx, ady) > 28 && dt < 600) {
@@ -305,7 +353,13 @@ export class InputManager extends Emitter<InputEvents> {
     } else if (Math.max(adx, ady) < 12 && dt < 300) {
       this.emit('tap', this.toVirtual(e.clientX, e.clientY));
     }
-    this.pDown = false;
-    this.pStart = null;
+    this.releasePointer();
   };
+
+  private releasePointer(): void {
+    const pointer = this.pointer;
+    if (!pointer) return;
+    this.pointer = null;
+    this.emit('pointermove', { ...this.toVirtual(pointer.lastX, pointer.lastY), down: false });
+  }
 }

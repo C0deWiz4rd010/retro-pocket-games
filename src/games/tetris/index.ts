@@ -408,7 +408,7 @@ export default function createGame(ctx: GameContext): Game {
         flashT -= dt;
         if (flashT <= 0) {
           // actually remove the flashed rows
-          for (let y = ROWS - 1; y >= 0; ) {
+          for (let y = ROWS - 1; y >= 0;) {
             if (board.slice(y * COLS, y * COLS + COLS).every((c) => c !== 0)) {
               board.splice(y * COLS, COLS);
               board.unshift(...new Array(COLS).fill(0));

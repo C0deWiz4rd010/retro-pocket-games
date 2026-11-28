@@ -1,11 +1,15 @@
 import { expect, test } from '@playwright/test';
 import { bootApp } from './helpers';
 
-test('fonts are self-hosted: no third-party requests, all families load', async ({ page }) => {
+test('fonts are self-hosted: no third-party requests, all families load', async ({
+  page,
+  baseURL,
+}) => {
+  const origin = new URL(baseURL!).origin;
   const external: string[] = [];
   page.on('request', (r) => {
     const u = new URL(r.url());
-    if (u.hostname !== 'localhost' && u.protocol.startsWith('http')) external.push(r.url());
+    if (u.origin !== origin && u.protocol.startsWith('http')) external.push(r.url());
   });
   await bootApp(page);
   await page.evaluate(() => document.fonts.ready);

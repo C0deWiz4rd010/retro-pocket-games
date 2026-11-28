@@ -20,7 +20,7 @@ export interface GameContext {
   width: number;
   height: number;
   input: InputManager;
-  audio: AudioManager;
+  audio: Pick<AudioManager, 'sfx'>;
   rng: RNG;
   hud: Hud;
   fx: GameFX;

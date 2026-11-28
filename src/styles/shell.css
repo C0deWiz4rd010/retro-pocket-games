@@ -215,7 +215,7 @@
 .screen__view.is-game {
   pointer-events: none;
 }
-.screen__view.is-game > * {
+.screen__view.is-game > :where(.hud, .touch-assist, .overlay) {
   pointer-events: auto;
 }
 

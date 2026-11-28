@@ -3,11 +3,10 @@
 // via Node's built-in zlib — no native image libraries required.
 import { deflateSync } from 'node:zlib';
 import { writeFileSync, mkdirSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { dirname, join } from 'node:path';
 
 const OUT = join(dirname(fileURLToPath(import.meta.url)), '..', 'public', 'icons');
-mkdirSync(OUT, { recursive: true });
 
 /** @typedef {[number,number,number,number]} RGBA */
 
@@ -98,7 +97,7 @@ function chunk(type, data) {
   crc.writeUInt32BE(crc32(body), 0);
   return Buffer.concat([len, body, crc]);
 }
-function encodePNG(c) {
+export function encodePNG(c) {
   const { size, px } = c;
   const sig = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
   const ihdr = Buffer.alloc(13);
@@ -128,6 +127,9 @@ function write(name, size, opts) {
   console.info(`generated icons/${name} (${png.length} bytes)`);
 }
 
-write('icon-192.png', 192);
-write('icon-512.png', 512);
-write('maskable-512.png', 512, { maskable: true });
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  mkdirSync(OUT, { recursive: true });
+  write('icon-192.png', 192);
+  write('icon-512.png', 512);
+  write('maskable-512.png', 512, { maskable: true });
+}

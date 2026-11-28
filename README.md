@@ -49,6 +49,24 @@ npm run lint
 
 ## Verification
 
+Use Node.js 22.12 or later and run:
+
+```bash
+npm ci
+npm run format:check
+npm run lint
+npm run typecheck
+npm test
+npm run build
+npm run check:bundle
+npm run test:e2e:quick
+npm run test:e2e:catalogue
+```
+
+The browser suite uses system Chrome by default. Set `PW_CHANNEL` to an empty string to use bundled Chromium after installing it with Playwright. Set `PW_ENGINE` to `firefox` or `webkit` to run against another installed Playwright browser. The [local acceptance report](docs/19-local-acceptance.md) records the current catalogue and browser checks.
+
+The cartridge sprite is generated from the checked-in pixel designs with `npm run gen:cartridge-art`.
+
 A dependency-free CDP smoke test (`node scripts/smoke.mjs <url>`) launches headless Chrome against the built app, asserts the shell and game tiles mount, and reports any console errors.
 
 ## Documentation

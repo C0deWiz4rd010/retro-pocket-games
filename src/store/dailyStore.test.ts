@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach } from 'vitest';
-import { daily, last7Days, playedToday } from './dailyStore';
+import { applyDailyResult, daily, last7Days, playedToday } from './dailyStore';
 import { todayKey } from '@app/daily';
 
 const today = todayKey();
@@ -43,5 +43,27 @@ describe('playedToday', () => {
   it('is false after a gap', () => {
     daily.set({ lastPlayedDate: '2000-01-01', streak: 0, bestStreak: 0, results: {} });
     expect(playedToday()).toBe(false);
+  });
+});
+
+describe('applyDailyResult', () => {
+  const result = { gameId: 'snake', score: 100, modifier: 'classic' };
+
+  it('keeps the highest result of the day and counts the day once', () => {
+    const first = applyDailyResult(daily(), today, { ...result, score: 200 });
+    expect(applyDailyResult(first, today, result)).toEqual(first);
+    expect(first.results[today]?.score).toBe(200);
+    expect(first.streak).toBe(1);
+  });
+
+  it('records a previous day without overwriting the newest day', () => {
+    const next = applyDailyResult(
+      { lastPlayedDate: '2026-11-27', streak: 1, bestStreak: 1, results: { '2026-11-27': result } },
+      '2026-11-26',
+      result,
+    );
+    expect(next.lastPlayedDate).toBe('2026-11-27');
+    expect(next.streak).toBe(2);
+    expect(next.bestStreak).toBe(2);
   });
 });

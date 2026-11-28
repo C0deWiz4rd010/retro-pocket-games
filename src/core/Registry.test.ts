@@ -1,5 +1,18 @@
 import { describe, it, expect } from 'vitest';
 import { getGame, GAMES } from './Registry';
+import { ART_COLUMNS, CARTRIDGE_ART } from '@ui/cartridgeArt';
+
+it('assigns a valid pixel-art cover to every available game', () => {
+  expect(Object.keys(CARTRIDGE_ART).sort()).toEqual(
+    GAMES.filter((game) => game.available)
+      .map((game) => game.id)
+      .sort(),
+  );
+  for (const slot of Object.values(CARTRIDGE_ART)) {
+    expect(slot).toBeGreaterThanOrEqual(0);
+    expect(slot).toBeLessThan(ART_COLUMNS ** 2);
+  }
+});
 
 describe('mastery goals', () => {
   it('gives mapped games a mechanic-specific gold goal', () => {

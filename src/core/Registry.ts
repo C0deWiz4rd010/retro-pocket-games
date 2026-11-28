@@ -4,14 +4,7 @@ import { controlsForGame, type ControlProfile } from './controlProfiles';
 export type Kit = 'grid' | 'shooter' | 'paddle' | 'vector' | 'sidescroll' | 'standalone';
 export type Orientation = 'portrait' | 'landscape' | 'any';
 export type GameCollection =
-  | 'quick'
-  | 'classic'
-  | 'neon'
-  | 'one-thumb'
-  | 'brain'
-  | 'puzzle'
-  | 'action'
-  | 'score';
+  'quick' | 'classic' | 'neon' | 'one-thumb' | 'brain' | 'puzzle' | 'action' | 'score';
 
 export interface RewardProfile {
   targetScore: number;
@@ -35,7 +28,7 @@ export interface DailyRules {
   targetScore: number;
 }
 
-export type GameMode = 'practice' | 'challenge' | 'endless';
+export type GameMode = 'practice' | 'challenge';
 
 export interface GamePolish {
   release: 'classic' | 'new' | 'featured';
@@ -1231,6 +1224,23 @@ function sessionLengthFor(game: GameMeta): NonNullable<GameMeta['sessionLength']
   return game.kit === 'standalone' ? 'quick' : 'medium';
 }
 
+// Targets below use the score unit of the cartridge (points per round, pipe, or streak).
+const SCORE_TARGETS: Record<string, number> = {
+  blackjack: 200,
+  colorswitch: 500,
+  connectfour: 500,
+  flappy: 25,
+  gearlock: 800,
+  jumpquest: 800,
+  memorymatch: 480,
+  pong: 900,
+  reflex: 2500,
+  rps: 500,
+  simon: 300,
+  tictactoe: 500,
+  yahtzee: 220,
+};
+
 function rewardFor(game: GameMeta): RewardProfile {
   const baseTarget: Record<GameMeta['group'], number> = {
     Arcade: 900,
@@ -1245,7 +1255,7 @@ function rewardFor(game: GameMeta): RewardProfile {
   const session = sessionLengthFor(game);
   const difficulty = game.difficulty === 'hard' ? 1.25 : game.difficulty === 'easy' ? 0.85 : 1;
   return {
-    targetScore: baseTarget[game.group],
+    targetScore: SCORE_TARGETS[game.id] ?? baseTarget[game.group],
     sessionMin: session === 'quick' ? 1 : session === 'deep' ? 4 : 2,
     sessionMax: session === 'quick' ? 2 : session === 'deep' ? 8 : 4,
     difficulty,
@@ -1359,8 +1369,6 @@ function polishFor(game: GameMeta): GamePolish {
       : 'new';
   const tips = tipsFor(game);
   const modes: GameMode[] = ['practice', 'challenge'];
-  if (['Arcade', 'Skill', 'Shooter', 'Paddle', 'Jump', 'Physics'].includes(game.group))
-    modes.push('endless');
   return {
     release,
     hotScore: Math.round(rewardFor(game).targetScore * 1.25),

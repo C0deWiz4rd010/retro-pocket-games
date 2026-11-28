@@ -54,114 +54,6 @@
   outline: none;
 }
 
-.tile--rank-2 {
-  background: linear-gradient(
-    160deg,
-    color-mix(in srgb, var(--tile-accent, var(--primary)) 34%, var(--surface)),
-    var(--surface)
-  );
-}
-
-.tile--rank-3,
-.tile.is-mastered {
-  border-color: color-mix(in srgb, var(--ok) 50%, var(--surface-2));
-}
-
-.tile__body {
-  position: relative;
-  z-index: 2;
-  display: grid;
-  gap: 5px;
-}
-
-.tile__badges {
-  position: absolute;
-  top: 7px;
-  left: 7px;
-  right: 42px;
-  z-index: 3;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-}
-
-.tile__badges .tile__badge {
-  position: static;
-}
-
-.tile__badge--hot {
-  background: var(--warn);
-}
-
-.tile__badge--daily {
-  background: var(--primary);
-}
-
-.tile__badge--mastered {
-  background: var(--ok);
-}
-
-.tile__stats {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 5px;
-}
-
-.tile-stat {
-  min-width: 0;
-  padding: 5px 6px;
-  border-radius: 7px;
-  background: color-mix(in srgb, var(--bg) 58%, transparent);
-  border: 1px solid color-mix(in srgb, var(--tile-accent) 22%, transparent);
-}
-
-.tile-stat b,
-.tile-stat small {
-  display: block;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.tile-stat b {
-  font-family: var(--font-hud);
-  font-size: 12px;
-  color: var(--text);
-}
-
-.tile-stat small {
-  margin-top: 1px;
-  font-size: var(--fs-2xs);
-  color: var(--text-muted);
-  text-transform: uppercase;
-}
-
-.tile__play {
-  width: fit-content;
-  margin-top: 2px;
-  padding: 5px 9px;
-  border-radius: 7px;
-  background: color-mix(in srgb, var(--tile-accent) 28%, var(--surface-2));
-  color: var(--text);
-  font-size: 11px;
-  font-weight: 800;
-  text-transform: uppercase;
-}
-
-.tile__cover--fast i,
-.tile:hover .tile__cover i {
-  animation: tile-preview 1.7s ease-in-out infinite alternate;
-}
-
-@keyframes tile-preview {
-  from {
-    transform: translateY(0) scale(1);
-  }
-  to {
-    transform: translateY(-5px) scale(1.08);
-  }
-}
-
 .tilegrid--compact {
   margin-bottom: 10px;
 }
@@ -223,25 +115,6 @@
   color: var(--text-muted);
 }
 
-.mastery {
-  position: absolute;
-  left: 10px;
-  right: 10px;
-  bottom: 8px;
-  height: 4px;
-  border-radius: 4px;
-  background: color-mix(in srgb, var(--surface-2) 78%, transparent);
-  overflow: hidden;
-  z-index: 2;
-}
-
-.mastery i {
-  display: block;
-  height: 100%;
-  background: linear-gradient(90deg, var(--primary), var(--accent));
-  box-shadow: 0 0 10px color-mix(in srgb, var(--glow) 55%, transparent);
-}
-
 .start-sheet {
   display: grid;
   align-items: center;
@@ -275,14 +148,9 @@
 }
 
 .start-card__visual .tile__cover {
-  inset: 16px;
-  height: calc(100% - 32px);
-}
-.start-card__visual .tile__cover-art {
-  font-size: clamp(54px, 9vw, 96px);
-}
-.start-card__visual .tile__cover-art--mono {
-  font-size: clamp(40px, 7vw, 76px);
+  position: absolute;
+  inset: 0;
+  --art-size: clamp(86px, 18vw, 132px);
 }
 
 .start-card__glyph {
@@ -567,6 +435,7 @@
     border-radius: 11px;
     color: var(--text-muted);
     font-size: 10px;
+    text-decoration: none;
   }
 
   .bottom-tab .lucide-icon {
@@ -664,8 +533,7 @@
   grid-template-columns: minmax(170px, 0.45fr) minmax(0, 1fr);
   gap: clamp(18px, 3vw, 34px);
   align-items: center;
-  min-height: 250px;
-  padding: clamp(18px, 4vw, 34px);
+  padding: clamp(16px, 3vw, 26px);
   margin-bottom: 18px;
   border-radius: 18px;
   background:
@@ -698,7 +566,7 @@
 }
 .hero__visual {
   position: relative;
-  min-height: 188px;
+  min-height: 142px;
   border-radius: 16px;
   background:
     linear-gradient(135deg, color-mix(in srgb, var(--tile-accent) 32%, transparent), transparent),
@@ -708,24 +576,9 @@
   box-shadow: 0 0 34px color-mix(in srgb, var(--tile-accent) 18%, transparent);
 }
 .hero__visual .tile__cover {
-  inset: 16px;
-  height: calc(100% - 32px);
-  opacity: 0.82;
-  filter: saturate(1.2);
-}
-.hero__visual .tile__cover-art {
-  font-size: clamp(48px, 7vw, 84px);
-}
-.hero__visual .tile__cover-art--mono {
-  font-size: clamp(36px, 5.5vw, 64px);
-}
-.hero__glyph {
   position: absolute;
-  right: 22px;
-  bottom: 14px;
-  z-index: 2;
-  font-size: clamp(48px, 7vw, 84px);
-  filter: drop-shadow(0 0 18px color-mix(in srgb, var(--tile-accent) 72%, transparent));
+  inset: 0;
+  --art-size: clamp(55px, 12vw, 104px);
 }
 .hero__content {
   position: relative;
@@ -835,30 +688,14 @@
   background: color-mix(in srgb, var(--primary) 14%, var(--surface));
 }
 :root[data-skin='launcher'] .tilegrid {
-  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(142px, 1fr));
   gap: 16px;
 }
 :root[data-skin='launcher'] .tile {
-  /* Off-screen tiles (85 of them, several with looping previews) skip layout, paint and
-     animation work until scrolled near. */
   content-visibility: auto;
-  contain-intrinsic-size: auto 174px;
-  min-height: 174px;
-  aspect-ratio: auto;
+  contain-intrinsic-size: auto 178px;
   cursor: pointer;
-  transform-origin: center;
   border-radius: 14px;
-  background:
-    linear-gradient(
-      160deg,
-      color-mix(in srgb, var(--tile-accent, var(--primary)) 24%, transparent),
-      transparent 58%
-    ),
-    color-mix(in srgb, var(--surface) 88%, #000);
-  border-color: color-mix(in srgb, var(--tile-accent, var(--primary)) 28%, var(--surface-2));
-  box-shadow:
-    0 14px 32px rgba(0, 0, 0, 0.2),
-    inset 0 1px 0 rgba(255, 255, 255, 0.06);
 }
 :root[data-skin='launcher'] .tile:hover {
   transform: translateY(-4px);
@@ -866,12 +703,6 @@
   box-shadow:
     0 22px 54px rgba(0, 0, 0, 0.3),
     0 0 22px color-mix(in srgb, var(--tile-accent, var(--primary)) 18%, transparent);
-}
-:root[data-skin='launcher'] .tile__title {
-  font-size: 14px;
-}
-:root[data-skin='launcher'] .tile__cover {
-  height: 50%;
 }
 :root[data-skin='launcher'] .section-title {
   color: color-mix(in srgb, var(--text-muted) 86%, var(--primary));
@@ -931,11 +762,11 @@
 
 @media (max-width: 899px) {
   :root[data-skin='launcher'] .hero {
-    grid-template-columns: 1fr;
-    min-height: 0;
+    grid-template-columns: minmax(72px, 0.55fr) minmax(0, 1fr);
+    gap: 14px;
   }
   .hero__visual {
-    min-height: 150px;
+    min-height: 96px;
   }
   .library-head {
     align-items: stretch;
@@ -951,7 +782,7 @@
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   :root[data-skin='launcher'] .hero__title {
-    font-size: 30px;
+    font-size: clamp(19px, 5.8vw, 27px);
   }
   .library-head__title {
     font-size: 24px;

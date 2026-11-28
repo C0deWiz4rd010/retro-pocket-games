@@ -1,3 +1,4 @@
+import { fxRandom } from '@utils/rng';
 import { Container, Graphics } from 'pixi.js';
 import type { Game, GameContext } from '@core/types';
 
@@ -59,8 +60,8 @@ export default function createGame(ctx: GameContext): Game {
 
   const burst = (x: number, y: number, color: number, n = 10): void => {
     for (let i = 0; i < n; i++) {
-      const a = ctx.rng.next() * Math.PI * 2;
-      const s = 40 + ctx.rng.next() * 130;
+      const a = fxRandom() * Math.PI * 2;
+      const s = 40 + fxRandom() * 130;
       sparks.push({ x, y, vx: Math.cos(a) * s, vy: Math.sin(a) * s, life: 0.6, color });
     }
   };

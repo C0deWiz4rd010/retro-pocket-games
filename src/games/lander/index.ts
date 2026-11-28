@@ -17,8 +17,13 @@ export default function createGame(ctx: GameContext): Game {
     text: '',
     style: { fontFamily: PIXEL_FONT, fontSize: 18, fill: 0x9bffce },
   });
+  const flag = new Text({
+    text: '',
+    style: { fontFamily: PIXEL_FONT, fontSize: 16, fill: 0x3ddc84 },
+  });
+  flag.anchor.set(0.5, 0);
   info.position.set(10, 10);
-  layer.addChild(bgG, terrainG, g, info);
+  layer.addChild(bgG, terrainG, flag, g, info);
 
   const GRAV = 22;
   const THRUST = 52;
@@ -27,9 +32,9 @@ export default function createGame(ctx: GameContext): Game {
   const stars: { x: number; y: number; s: number }[] = [];
   for (let i = 0; i < 50; i++)
     stars.push({
-      x: ctx.rng.next() * W,
-      y: ctx.rng.next() * H * 0.7,
-      s: ctx.rng.next() * 1.3 + 0.4,
+      x: fxRandom() * W,
+      y: fxRandom() * H * 0.7,
+      s: fxRandom() * 1.3 + 0.4,
     });
 
   let points: { x: number; y: number }[] = [];
@@ -105,8 +110,6 @@ export default function createGame(ctx: GameContext): Game {
 
   function drawTerrain(): void {
     terrainG.clear();
-    // Destroy the previous pad label (removeChildren alone would leak its texture).
-    for (const child of terrainG.removeChildren()) child.destroy();
     const path: number[] = [];
     points.forEach((p) => path.push(p.x, p.y));
     path.push(W, H, 0, H);
@@ -117,12 +120,8 @@ export default function createGame(ctx: GameContext): Game {
       .stroke({ width: 10, color: 0x2a2a44, alpha: 0.7 });
     terrainG.poly(points.flatMap((p) => [p.x, p.y])).stroke({ width: 2, color: 0x8a8aa3 });
     terrainG.rect(padX1, padY - 2, padX2 - padX1, 4).fill({ color: 0x3ddc84 });
-    const flag = new Text({
-      text: `x${padMult}`,
-      style: { fontFamily: PIXEL_FONT, fontSize: 16, fill: 0x3ddc84 },
-    });
-    flag.position.set((padX1 + padX2) / 2 - 8, padY - 22);
-    terrainG.addChild(flag);
+    flag.text = '×' + padMult;
+    flag.position.set((padX1 + padX2) / 2, padY - 22);
   }
 
   const drawBg = (): void => {

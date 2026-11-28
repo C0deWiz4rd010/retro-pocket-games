@@ -30,14 +30,14 @@ export function trackErrors(page: Page): string[] {
 
 /** Loads the app and dismisses first-run onboarding if present. */
 export async function bootApp(page: Page): Promise<void> {
-  await page.goto('./#/');
+  await page.goto('./#/', { waitUntil: 'domcontentloaded' });
   await expect(page.locator('.tile').first()).toBeVisible({ timeout: 20_000 });
   const skip = page.locator('.onboard__skip');
   if (await skip.isVisible().catch(() => false)) await skip.click();
 }
 
 /** Opens a game from its start screen and dismisses the first-run tutorial. */
-export async function launchGame(page: Page, id: string): Promise<void> {
+export async function launchGame(page: Page, id: string, tutorial = true): Promise<void> {
   await page.evaluate((gid) => {
     location.hash = `#/play/${gid}`;
   }, id);
@@ -45,6 +45,7 @@ export async function launchGame(page: Page, id: string): Promise<void> {
   await expect(play).toBeVisible({ timeout: 10_000 });
   await play.click();
   await expect(page.locator('.hud')).toBeVisible({ timeout: 15_000 });
+  if (!tutorial) return;
   const tut = page.locator('.overlay .btn--primary');
   // the tutorial card can appear a beat after the HUD (font wait), so give it a moment
   if (

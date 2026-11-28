@@ -1,5 +1,5 @@
 import { signal } from './store';
-import { read, write } from '@data/db';
+import { read, reportSaveError, updateRecord } from '@data/db';
 import { ProfileSchema, type Profile } from '@data/schemas';
 import type { RewardProfile } from '@core/Registry';
 
@@ -14,18 +14,10 @@ export async function loadProfile(): Promise<void> {
   profile.set(await read('profile', '_', ProfileSchema, defaults));
 }
 
-let persistQueued = false;
-/**
- * Coalesced write: a run end triggers several profile updates in the same tick (XP, play time,
- * unlocks); queue one write of the final state instead of one IndexedDB transaction each.
- */
-function persist(): Promise<void> {
-  if (persistQueued) return Promise.resolve();
-  persistQueued = true;
-  return Promise.resolve().then(() => {
-    persistQueued = false;
-    return write('profile', '_', profile());
-  });
+async function changeProfile(change: (current: Profile) => Profile): Promise<Profile> {
+  const next = await updateRecord('profile', '_', ProfileSchema, defaults, change);
+  profile.set(next);
+  return next;
 }
 
 export interface RunReward {
@@ -85,43 +77,37 @@ export function computeReward(
   return { xpGain, tokenGain, breakdown };
 }
 
-/** Award XP + tokens after a run, level up as needed, and persist. */
-export function awardRun(gameId: string, score: number, opts: RewardInput = {}): RunReward {
-  const p = structuredClone(profile());
-  const { xpGain, tokenGain, breakdown } = computeReward(score, opts);
-
-  p.xp += xpGain;
-  p.tokens += tokenGain;
+/** Award XP and tokens after a completed run. */
+export function applyRunReward(
+  p: Profile,
+  gameId: string,
+  score: number,
+  opts: RewardInput,
+  playTimeMs: number,
+): RunReward {
+  const reward = computeReward(score, opts);
+  const previousLevel = p.level;
+  p.xp += reward.xpGain;
+  p.tokens += reward.tokenGain;
   p.stats.gamesPlayed += 1;
-  p.stats.totalScore += score;
+  p.stats.totalScore += Math.max(0, score);
+  p.stats.playTimeMs += playTimeMs;
   p.stats.perGamePlays[gameId] = (p.stats.perGamePlays[gameId] ?? 0) + 1;
-
-  let leveledUp = false;
   while (p.xp >= xpForLevel(p.level)) {
     p.xp -= xpForLevel(p.level);
     p.level += 1;
-    leveledUp = true;
   }
-
-  profile.set(p);
-  void persist();
-  return { leveledUp, newLevel: p.level, xpGain, tokenGain, breakdown };
+  return { ...reward, leveledUp: p.level > previousLevel, newLevel: p.level };
 }
 
 export function addTokens(n: number): void {
-  profile.update((p) => ({ ...p, tokens: p.tokens + n }));
-  void persist();
+  void changeProfile((p) => ({ ...p, tokens: p.tokens + n })).catch(reportSaveError);
 }
 
-/** Accumulate active play time (ms). Debounced persistence handled by callers. */
 export function addPlayTime(ms: number): void {
   if (ms <= 0) return;
-  profile.update((p) => ({ ...p, stats: { ...p.stats, playTimeMs: p.stats.playTimeMs + ms } }));
-  void persist();
-}
-
-export function unlock(id: string): void {
-  if (profile().unlocks.includes(id)) return;
-  profile.update((p) => ({ ...p, unlocks: [...p.unlocks, id] }));
-  void persist();
+  void changeProfile((p) => ({
+    ...p,
+    stats: { ...p.stats, playTimeMs: p.stats.playTimeMs + ms },
+  })).catch(reportSaveError);
 }

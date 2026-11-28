@@ -14,6 +14,7 @@ interface WakeLockNavigator {
 class WakeLockManager {
   private sentinel: WakeLockSentinelLike | null = null;
   private wanted = false;
+  private pending: Promise<void> | null = null;
 
   constructor() {
     document.addEventListener('visibilitychange', () => {
@@ -28,22 +29,29 @@ class WakeLockManager {
 
   async release(): Promise<void> {
     this.wanted = false;
-    try {
-      await this.sentinel?.release();
-    } catch {
-      /* ignore */
-    }
+    const sentinel = this.sentinel;
     this.sentinel = null;
+    try {
+      await sentinel?.release();
+    } catch {
+      // The OS may already have released this lock.
+    }
   }
 
   private async acquire(): Promise<void> {
     const nav = navigator as Navigator & WakeLockNavigator;
-    if (!nav.wakeLock || this.sentinel) return;
-    try {
-      this.sentinel = await nav.wakeLock.request('screen');
-    } catch {
-      this.sentinel = null;
-    }
+    if (!this.wanted || !nav.wakeLock || (this.sentinel && !this.sentinel.released)) return;
+    this.pending ??= nav.wakeLock
+      .request('screen')
+      .then(async (sentinel) => {
+        if (this.wanted) this.sentinel = sentinel;
+        else await sentinel.release();
+      })
+      .catch(() => {})
+      .finally(() => {
+        this.pending = null;
+      });
+    await this.pending;
   }
 }
 

@@ -18,17 +18,18 @@ import {
   preloadScores,
   clearAllLastPlayed,
 } from '@store/scores';
-import { currentStreak, playedToday, last7Days } from '@store/dailyStore';
+import { currentStreak, daily, last7Days } from '@store/dailyStore';
 import { isFavorite, toggleFavorite, hasOnboarded, markOnboarded } from '@store/prefs';
 import { showOnboarding } from './onboarding';
-import type { GameHost } from './GameHost';
+import type { GameHost, RunOptions } from './GameHost';
 import { renderSettings } from './views/Settings';
 import { renderBios } from './views/Bios';
 import { renderAchievements } from './views/Achievements';
 import { renderScores } from './views/Scores';
 import { renderProfile } from './views/Profile';
 import { renderAbout } from './views/About';
-import { pickDailyGame, dailySeed, dailyModifier, nextDailyLabel } from './daily';
+import { dailyChallenge, nextDailyLabel, type DailyChallenge } from './daily';
+import { setPwaRunActive } from './pwa';
 import {
   t,
   hintLabel,
@@ -40,22 +41,7 @@ import {
 import { icon } from '@ui/icons';
 import { emptyState } from '@ui/emptyState';
 import { openDialog, trapFocus } from '@ui/dialog';
-import { ACHIEVEMENTS, isUnlocked } from '@store/achievements';
-
-/** Games whose `custom` payload carries a meaningful secondary best worth showing on the tile. */
-const CUSTOM_BEST: Record<string, { key: string; label: string }> = {
-  snake: { key: 'length', label: 'cb.len' },
-  tetris: { key: 'level', label: 'cb.lvl' },
-  invaders: { key: 'wave', label: 'cb.wave' },
-  asteroids: { key: 'wave', label: 'cb.wave' },
-  galaga: { key: 'wave', label: 'cb.wave' },
-  breakout: { key: 'level', label: 'cb.lvl' },
-  stacker: { key: 'height', label: 'cb.h' },
-  doodle: { key: 'height', label: 'cb.h' },
-  simon: { key: 'len', label: 'cb.seq' },
-  tron: { key: 'wins', label: 'cb.wins' },
-  reversi: { key: 'discs', label: 'cb.discs' },
-};
+import { ART_COLUMNS, CARTRIDGE_ART } from '@ui/cartridgeArt';
 
 type LibrarySort = 'recommended' | 'recent' | 'popular' | 'score' | 'new' | 'az';
 
@@ -71,6 +57,7 @@ export class App {
   private engineReady = false;
   /** Bumped on every navigation so a game launch that was still loading can abort. */
   private launchSeq = 0;
+  private launchPending = false;
   private homeFilter: GameMeta['group'] | 'all' = 'all';
   private homeCollection: GameCollection | null = null;
   private libraryQuery = '';
@@ -82,11 +69,11 @@ export class App {
     favHost: HTMLElement;
     gamesHost: HTMLElement;
     libTitle: HTMLElement;
+    discovery: HTMLElement;
   } | null = null;
   /** Per-render memo: cleared whenever the home screen is rebuilt (scores may have changed). */
   private memo = {
     mastery: new Map<string, number>(),
-    ach: new Map<string, { total: number; unlocked: number }>(),
     last: undefined as GameMeta | null | undefined,
     tiles: new Map<string, HTMLElement>(),
   };
@@ -152,7 +139,6 @@ export class App {
     });
 
     this.route();
-    this.preloadEngineWhenIdle();
 
     // First-run onboarding (5 screens) over the home screen.
     if (!hasOnboarded() && (location.hash === '' || location.hash === '#/')) {
@@ -191,10 +177,7 @@ export class App {
     });
   }
 
-  /**
-   * PixiJS + the game host are ~150 KB gzipped and not needed to show the menus, so they load on
-   * demand (and are prefetched when the browser is idle). Shared by every launch.
-   */
+  /** Load and initialize the renderer only when a game is explicitly started. */
   private loadEngine(): Promise<typeof import('./GameHost')> {
     this.engine ??= (async () => {
       const [{ pixi }, hostModule] = await Promise.all([
@@ -211,14 +194,14 @@ export class App {
     return this.engine;
   }
 
-  /** On the first launch (engine not prefetched yet, e.g. slow network) show a loading state. */
+  /** On the first launch, keep the loading state attached to the current view. */
   private async loadEngineWithSpinner(): Promise<typeof import('./GameHost')> {
     if (this.engineReady) return this.loadEngine();
     const spinner = el('div', { class: 'overlay overlay--load', role: 'status' }, [
       el('div', { class: 'loader' }),
       el('div', { class: 'loader__text' }, [t('game.loading')]),
     ]);
-    this.screenEl.append(spinner);
+    this.view.append(spinner);
     try {
       return await this.loadEngine();
     } finally {
@@ -226,34 +209,24 @@ export class App {
     }
   }
 
-  private preloadEngineWhenIdle(): void {
-    const conn = (navigator as Navigator & { connection?: { saveData?: boolean } }).connection;
-    if (conn?.saveData) return; // respect Data Saver
-    const run = (): void => void this.loadEngine().catch(() => undefined);
-    // Safari lacks requestIdleCallback.
-    const idle = (window as Window & { requestIdleCallback?: typeof requestIdleCallback })
-      .requestIdleCallback;
-    if (idle) idle(run, { timeout: 4000 });
-    else window.setTimeout(run, 2000);
-  }
-
   private route(): void {
     this.launchSeq++;
+    this.launchPending = false;
+    setPwaRunActive(false);
+    this.homeRefs = null;
+    window.clearTimeout(this.searchTimer);
     this.memo.mastery.clear();
-    this.memo.ach.clear();
     this.memo.last = undefined;
     this.memo.tiles.clear();
     const hash = location.hash.replace(/^#\/?/, '');
     const [section, arg] = hash.split('/');
     this.teardownGame();
     this.closeNav();
-    this.view.classList.remove('is-home');
+    this.view.classList.remove('is-home', 'is-game');
     // Soft entrance for menu screens (home has its own power-on effect, games start instantly).
     if (section && section !== 'play' && section !== 'daily') this.enterView();
 
-    // Menu music plays everywhere except inside an active game.
-    if (section === 'play' || section === 'daily') audio.stopMusic();
-    else audio.startMusic();
+    audio.startMusic();
 
     if (section === 'play' && arg) {
       void this.renderGameStart(arg);
@@ -272,10 +245,13 @@ export class App {
     } else if (section === 'bios') {
       this.renderBios();
     } else if (section === 'daily') {
-      void this.launchDaily();
+      this.renderDaily();
     } else {
-      if (section === 'collection' && arg) this.homeCollection = arg as GameCollection;
-      void this.renderHome();
+      this.homeCollection =
+        section === 'collection' && COLLECTIONS.some((collection) => collection.id === arg)
+          ? (arg as GameCollection)
+          : null;
+      void this.renderHome(section === 'library' || !!this.homeCollection);
     }
   }
 
@@ -306,12 +282,13 @@ export class App {
   }
 
   // ───────────────────────────── home / dashboard ─────────────────────────────
-  private async renderHome(): Promise<void> {
+  private async renderHome(libraryOnly = false): Promise<void> {
+    const seq = this.launchSeq;
     const available = GAMES.filter((g) => g.available).map((g) => g.id);
     await preloadScores(available);
+    if (seq !== this.launchSeq) return;
 
     this.memo.mastery.clear();
-    this.memo.ach.clear();
     this.memo.last = undefined;
     this.memo.tiles.clear();
     window.clearTimeout(this.searchTimer);
@@ -319,7 +296,9 @@ export class App {
     this.view.classList.remove('is-game');
     this.view.classList.add('is-home');
     this.powerOn();
-    this.markActiveNav('home');
+    this.markActiveNav(
+      this.homeCollection ? 'collection-' + this.homeCollection : libraryOnly ? 'shelf' : 'home',
+    );
 
     const topbar = el('div', { class: 'topbar' }, [
       el(
@@ -340,7 +319,7 @@ export class App {
       ),
       el(
         'button',
-        { class: 'iconbtn', 'aria-label': 'Settings', onClick: () => this.go('settings') },
+        { class: 'iconbtn', 'aria-label': t('nav.settings'), onClick: () => this.go('settings') },
         [icon('settings')],
       ),
     ]);
@@ -366,31 +345,29 @@ export class App {
     const libTitle = el('h2', { class: 'library-head__title' });
     const filters = this.libraryFilters();
     const sort = this.sortControls();
-    this.homeRefs = { favHost, gamesHost, libTitle };
+    const discovery = el('div', { class: 'home-discovery', hidden: !!this.libraryQuery }, [
+      ...(libraryOnly ? [] : [this.heroDaily(), ...this.continueSection()]),
+      favHost,
+      ...(libraryOnly ? [] : this.recommendedSection()),
+      this.collectionsSection(),
+      ...(libraryOnly ? [] : [this.statsRow()]),
+    ]);
+    this.homeRefs = { favHost, gamesHost, libTitle, discovery };
     this.syncLibraryTitle();
     gamesHost.append(this.libraryStage());
 
     const body = el('div', { class: 'scroll landing' }, [
-      this.heroDaily(),
-      this.dailyHistory(),
-      this.statsRow(),
-      ...this.continueSection(),
-      favHost,
-      ...this.recommendedSection(),
-      this.collectionsSection(),
+      el('div', { class: 'search-wrap' }, [
+        el('span', { class: 'search-wrap__icon' }, [icon('search')]),
+        search,
+      ]),
+      discovery,
       el('div', { class: 'library-head' }, [
-        el('div', { class: 'tile__body' }, [
-          el('div', { class: 'section-title' }, [t('home.library')]),
-          libTitle,
-        ]),
+        el('div', {}, [el('div', { class: 'section-title' }, [t('home.library')]), libTitle]),
         el('button', { class: 'btn btn--ghost', onClick: () => this.surpriseMe() }, [
           icon('surprise'),
           t('home.surprise'),
         ]),
-      ]),
-      el('div', { class: 'search-wrap' }, [
-        el('span', { class: 'search-wrap__icon' }, [icon('search')]),
-        search,
       ]),
       filters,
       sort,
@@ -398,7 +375,7 @@ export class App {
       ...this.welcomeSection(),
     ]);
 
-    this.view.append(topbar, body, this.bottomNav('home'));
+    this.view.append(topbar, body, this.bottomNav(libraryOnly ? 'shelf' : 'home'));
   }
 
   private syncLibraryTitle(): void {
@@ -413,6 +390,7 @@ export class App {
     const refs = this.homeRefs;
     if (!refs) return;
     this.syncLibraryTitle();
+    refs.discovery.hidden = !!this.libraryQuery;
     for (const chip of this.view.querySelectorAll<HTMLElement>('.cat-chip')) {
       const key = chip.dataset.filter;
       const group = chip.dataset.group;
@@ -462,13 +440,16 @@ export class App {
   private dailyHistory(): HTMLElement | string {
     const days = last7Days();
     if (!days.some((d) => d.played)) return '';
-    const labels = ['S', 'M', 'T', 'W', 'T', 'F', 'S'];
+    const formatter = new Intl.DateTimeFormat(document.documentElement.lang, {
+      weekday: 'short',
+      timeZone: 'UTC',
+    });
     return el(
       'div',
       { class: 'daily-strip' },
       days.map((d) =>
         el('div', { class: `daily-dot${d.played ? ' is-played' : ''}` }, [
-          el('span', { class: 'daily-dot__d' }, [labels[d.weekday] ?? '']),
+          el('span', { class: 'daily-dot__d' }, [formatter.format(new Date(d.key))]),
           el('span', { class: 'daily-dot__mark' }, [d.played ? '🔥' : '·']),
         ]),
       ),
@@ -570,32 +551,81 @@ export class App {
   }
 
   private heroDaily(): HTMLElement {
-    const meta = pickDailyGame();
-    const mod = dailyModifier(meta);
+    const { game, date, modifier } = dailyChallenge();
+    const result = daily().results[date];
     const streak = currentStreak();
-    const done = playedToday();
-    const children: (Node | string)[] = [
-      el('div', { class: 'hero__visual', style: `--tile-accent:${meta.accent}` }, [
-        this.tileCover(meta),
-      ]),
+    return el('a', { class: 'hero', href: '#/daily', style: '--tile-accent:' + game.accent }, [
+      el('div', { class: 'hero__visual', 'aria-hidden': 'true' }, [this.tileCover(game)]),
       el('div', { class: 'hero__content' }, [
         el('div', { class: 'hero__tag' }, [t('home.daily')]),
-        el('div', { class: 'hero__title' }, [meta.title]),
-        el('div', { class: 'hero__sub' }, [gameBlurb(meta)]),
-        el('div', { class: 'hero__mod' }, [t(mod.label)]),
-        el('button', { class: 'btn btn--primary' }, [
+        el('div', { class: 'hero__title' }, [game.title]),
+        el('div', { class: 'hero__mod' }, [t(modifier.label)]),
+        el('span', { class: 'hero__cta' }, [
+          result ? t('daily.review') : t('daily.open'),
           icon('play'),
-          done ? t('home.done') : t('home.playToday'),
+        ]),
+        streak ? el('div', { class: 'hero__streak' }, [t('home.streak', { n: streak })]) : '',
+      ]),
+    ]);
+  }
+
+  private renderDaily(): void {
+    clear(this.view);
+    this.powerOn();
+    this.markActiveNav('daily');
+    const { game, date, modifier } = dailyChallenge();
+    const result = daily().results[date];
+    const streak = currentStreak();
+    const dateLabel = new Intl.DateTimeFormat(document.documentElement.lang, {
+      dateStyle: 'long',
+      timeZone: 'UTC',
+    }).format(new Date(date));
+    this.view.append(
+      el('div', { class: 'topbar' }, [
+        el(
+          'button',
+          { class: 'iconbtn', 'aria-label': t('game.back'), onClick: () => this.go('') },
+          [icon('back')],
+        ),
+        el('div', { class: 'topbar__title' }, [t('home.daily')]),
+      ]),
+      el('div', { class: 'scroll start-sheet daily-sheet' }, [
+        el('div', { class: 'start-card', style: '--tile-accent:' + game.accent }, [
+          el('div', { class: 'start-card__visual' }, [this.tileCover(game)]),
+          el('div', { class: 'start-card__body' }, [
+            el('p', { class: 'hero__tag' }, [dateLabel]),
+            el('h1', { class: 'start-card__title' }, [game.title]),
+            el('p', { class: 'start-card__sub' }, [gameBlurb(game)]),
+            el('div', { class: 'start-stats' }, [
+              this.startStat(t(modifier.label), t('daily.modifier')),
+              this.startStat(String(game.dailyRules?.targetScore ?? 0), t('start.targetScore')),
+              this.startStat(result ? String(result.score) : '—', t('daily.best')),
+              this.startStat(String(streak), t('daily.streak')),
+            ]),
+            el('p', { class: 'start-card__sub' }, [
+              t('daily.rules', { speed: modifier.timeScale, score: modifier.scoreMult }),
+            ]),
+            this.dailyHistory(),
+            el('div', { class: 'start-actions' }, [
+              el(
+                'button',
+                {
+                  class: 'btn btn--primary',
+                  onClick: () => {
+                    const challenge = dailyChallenge();
+                    if (challenge.date !== date) this.renderDaily();
+                    else void this.launchDaily(challenge);
+                  },
+                },
+                [icon('play'), result ? t('game.retry') : t('home.playToday')],
+              ),
+            ]),
+            el('p', { class: 'text-note' }, [t('home.next', { t: nextDailyLabel() })]),
+          ]),
         ]),
       ]),
-    ];
-    // After today's run, show a live countdown to the next challenge instead of a streak only.
-    if (done) {
-      children.push(el('div', { class: 'hero__next' }, [t('home.next', { t: nextDailyLabel() })]));
-    }
-    if (streak > 0)
-      children.push(el('div', { class: 'hero__streak' }, [t('home.streak', { n: streak })]));
-    return el('a', { class: 'hero', href: '#/daily' }, children);
+      this.bottomNav('daily'),
+    );
   }
 
   /** Surprise me: jump straight into a random available game. */
@@ -883,8 +913,7 @@ export class App {
       if (kind === 'difficulty' && g.difficulty !== value) return false;
       if (kind === 'control' && g.controls?.preset !== value) return false;
       if (kind === 'progress' && !this.matchesProgress(g, value ?? '')) return false;
-      if (kind === 'status' && !this.statusBadges(g).some((badge) => badge.toLowerCase() === value))
-        return false;
+      if (kind === 'status' && !this.statusBadges(g).includes(value ?? '')) return false;
       if (key === 'favorite' && !isFavorite(g.id)) return false;
       if (key === 'daily' && !g.dailyRules) return false;
       if (key === 'score' && !g.collections?.includes('score')) return false;
@@ -933,122 +962,47 @@ export class App {
 
   private tile(g: GameMeta): HTMLElement {
     const best = g.available ? getBest(g.id) : 0;
-    const mastery = this.masteryRank(g);
-    const achievements = this.achievementProgressFor(g);
-    const badges = g.available ? this.statusBadges(g) : ['Locked'];
-    const rank = this.cardRank(g);
+    const score = best > 0 ? t('tile.best', { n: best }) : '';
     return el(
       'article',
       {
-        class: `tile tile--rank-${rank}${g.available ? '' : ' tile--soon'}${mastery >= 3 ? ' is-mastered' : ''}`,
-        style: `--tile-accent:${g.accent}`,
+        class: 'tile' + (g.available ? '' : ' tile--soon'),
+        style: '--tile-accent:' + g.accent,
       },
       [
-        // The whole card is one real link (keyboard + screen reader friendly); the favourite
-        // button is its sibling, so interactive elements are never nested.
         el('a', {
           class: 'tile__hit',
-          href: g.available ? `#/play/${g.id}` : undefined,
+          href: g.available ? '#/play/' + g.id : undefined,
           'aria-disabled': g.available ? undefined : 'true',
           'aria-label': [
             g.title,
-            g.available
-              ? best
-                ? t('tile.best', { n: best })
-                : t('tile.noScore')
-              : t('tile.comingSoon'),
+            g.available ? score || t('tile.noScore') : t('tile.comingSoon'),
           ].join('. '),
         }),
-        el(
-          'div',
-          { class: 'tile__badges' },
-          badges.map((badge) =>
-            el('span', { class: `tile__badge tile__badge--${badge.toLowerCase()}` }, [
-              t(`badge.${badge.toLowerCase()}`),
-            ]),
-          ),
-        ),
-        g.available ? this.favStar(g.id) : '',
         this.tileCover(g),
-        g.available
-          ? el(
-              'div',
-              {
-                class: `mastery mastery--${mastery}`,
-                role: 'img',
-                'aria-label': t('tile.masteryAria', { n: mastery }),
-              },
-              [el('i', { style: `width:${(mastery / 3) * 100}%` })],
-            )
-          : '',
-        el('div', { class: 'tile__body', 'aria-hidden': 'true' }, [
-          el('div', { class: 'tile__title' }, [g.title]),
-          el('div', { class: 'tile__best' }, [
-            g.available
-              ? best
-                ? t('tile.best', { n: best })
-                : t('tile.noScore')
-              : t('tile.comingSoon'),
+        el('div', { class: 'tile__body' }, [
+          el('div', { class: 'tile__title', 'aria-hidden': 'true' }, [g.title]),
+          el('div', { class: 'tile__footer' }, [
+            el('span', { class: 'tile__best', 'aria-hidden': 'true' }, [
+              g.available ? score || this.sessionLabel(g) : t('tile.comingSoon'),
+            ]),
+            g.available ? this.favStar(g.id) : '',
           ]),
-          el('div', { class: 'tile__meta' }, [`${this.sessionLabel(g)} / ${this.controlLabel(g)}`]),
-          el('div', { class: 'tile__stats' }, [
-            this.tileStat(t('tile.diff'), this.difficultyLabel(g)),
-            this.tileStat(t('tile.goal'), String(g.reward?.targetScore ?? 1000)),
-            this.tileStat(t('tile.ach'), `${achievements.unlocked}/${achievements.total}`),
-          ]),
-          g.available ? this.customBestLabel(g.id) : '',
-          g.available ? el('div', { class: 'tile__play' }, [t('tile.play')]) : '',
         ]),
       ],
     );
   }
 
-  private tileStat(label: string, value: string): HTMLElement {
-    return el('span', { class: 'tile-stat' }, [el('b', {}, [value]), el('small', {}, [label])]);
-  }
-
-  private achievementProgressFor(g: GameMeta): { total: number; unlocked: number } {
-    const hit = this.memo.ach.get(g.id);
-    if (hit) return hit;
-    const result = this.computeAchievementProgress(g);
-    this.memo.ach.set(g.id, result);
-    return result;
-  }
-
-  private computeAchievementProgress(g: GameMeta): { total: number; unlocked: number } {
-    const achievements = ACHIEVEMENTS.filter(
-      (a) => a.id.startsWith(`${g.id}-`) || a.desc.includes(g.title),
-    );
-    const total = Math.max(1, achievements.length);
-    return { total, unlocked: achievements.filter((a) => isUnlocked(a.id)).length };
-  }
-
   private statusBadges(g: GameMeta): string[] {
     const badges: string[] = [];
-    if (g.polish?.release === 'new') badges.push('New');
+    if (this.masteryRank(g) >= 3) badges.push('mastered');
     if (
       g.polish?.release === 'featured' ||
       getBest(g.id) >= (g.polish?.hotScore ?? Number.POSITIVE_INFINITY)
     )
-      badges.push('Hot');
-    if (g.dailyRules) badges.push('Daily');
-    if (this.masteryRank(g) >= 3) badges.push('Mastered');
-    return badges.slice(0, 3);
-  }
-
-  private cardRank(g: GameMeta): 1 | 2 | 3 {
-    const best = getBest(g.id);
-    const target = g.reward?.targetScore ?? 1000;
-    if (this.masteryRank(g) >= 3 || best >= target * 1.5) return 3;
-    if (best >= target || g.polish?.release === 'featured') return 2;
-    return 1;
-  }
-
-  private difficultyLabel(g: GameMeta): string {
-    if (g.difficulty === 'easy') return t('diff.easy');
-    if (g.difficulty === 'medium') return t('diff.med');
-    if (g.difficulty === 'hard') return t('diff.hard');
-    return t('diff.var');
+      badges.push('hot');
+    if (g.polish?.release === 'new') badges.push('new');
+    return badges;
   }
 
   private sessionLabel(g: GameMeta): string {
@@ -1057,13 +1011,6 @@ export class App {
     if (g.sessionLength === 'medium')
       return `${g.reward?.sessionMin ?? 2}-${g.reward?.sessionMax ?? 4} min`;
     return '1-2 min';
-  }
-
-  private controlLabel(g: GameMeta): string {
-    const first = g.controls?.hints[0];
-    if (first) return hintLabel(first);
-    if (g.controls?.preset === 'grid') return t('hint.dpad');
-    return g.kit;
   }
 
   private masteryRank(g: GameMeta): number {
@@ -1100,42 +1047,20 @@ export class App {
   }
 
   private tileCover(g: GameMeta): HTMLElement {
-    const motif =
-      g.cover?.motif ??
-      (g.kit === 'paddle'
-        ? 'paddle'
-        : g.kit === 'shooter'
-          ? 'shooter'
-          : g.kit === 'vector'
-            ? 'vector'
-            : 'grid');
-    // The game's glyph is the hero of the cover; the motif shapes are a faint animated backdrop.
-    const letters = !/\p{Extended_Pictographic}/u.test(g.glyph); // monogram covers (e.g. "PD") get a tighter style
-    return el(
-      'div',
-      {
-        class: `tile__cover tile__cover--${motif} tile__cover--${g.polish?.previewSpeed ?? 'medium'}`,
-        'aria-hidden': 'true',
-      },
-      [
-        el('i', {}),
-        el('i', {}),
-        el('i', {}),
-        el('i', {}),
-        el('div', { class: `tile__cover-art${letters ? ' tile__cover-art--mono' : ''}` }, [
-          glyphEl(g.glyph),
-        ]),
-      ],
-    );
-  }
-
-  /** A second line with a game-specific personal best (e.g. "lvl 7", "len 42"). */
-  private customBestLabel(id: string): Node | string {
-    const spec = CUSTOM_BEST[id];
-    if (!spec) return '';
-    const v = getCustomBest(id, spec.key);
-    if (v <= 0) return '';
-    return el('div', { class: 'tile__custom' }, [`${t(spec.label)} ${v}`]);
+    const slot = CARTRIDGE_ART[g.id];
+    const art =
+      slot === undefined
+        ? el('span', { class: 'tile__cover-fallback' }, [glyphEl(g.glyph)])
+        : el('span', {
+            class: 'tile__cover-art',
+            style:
+              'background-position:' +
+              (slot % ART_COLUMNS) * (100 / (ART_COLUMNS - 1)) +
+              '% ' +
+              Math.floor(slot / ART_COLUMNS) * (100 / (ART_COLUMNS - 1)) +
+              '%',
+          });
+    return el('div', { class: 'tile__cover', 'aria-hidden': 'true' }, [art]);
   }
 
   private favStar(id: string): HTMLElement {
@@ -1188,7 +1113,7 @@ export class App {
       items.push(
         this.navItem(
           icon('search'),
-          c.label,
+          this.collectionLabel(c.id),
           () => this.openCollection(c.id),
           `collection-${c.id}`,
         ),
@@ -1207,17 +1132,14 @@ export class App {
     const recent = GAMES.filter((g) => g.available && getLastPlayed(g.id) > 0).sort(
       (a, b) => getLastPlayed(b.id) - getLastPlayed(a.id),
     )[0];
-    if (recent) this.go(`play/${recent.id}`);
-    else this.surpriseMe();
+    if (recent) this.go('play/' + recent.id);
+    else this.go('library');
   }
 
   private scrollHomeShelf(): void {
     this.homeCollection = null;
-    this.go('');
-    window.setTimeout(
-      () => this.view.querySelector('.tile__fav.is-fav')?.scrollIntoView({ block: 'center' }),
-      80,
-    );
+    this.homeFilter = 'all';
+    this.go('library');
   }
 
   private openCollection(id: GameCollection): void {
@@ -1279,20 +1201,25 @@ export class App {
   private bottomNav(active: 'home' | 'daily' | 'scores' | 'profile' | 'shelf'): HTMLElement {
     const item = (
       id: typeof active,
-      iconName: Parameters<typeof icon>[0],
+      path: string,
+      name: Parameters<typeof icon>[0],
       label: string,
-      onClick: () => void,
     ): HTMLElement =>
-      el('button', { class: `bottom-tab${active === id ? ' active' : ''}`, onClick }, [
-        icon(iconName),
-        el('span', {}, [label]),
-      ]);
+      el(
+        'a',
+        {
+          class: 'bottom-tab' + (active === id ? ' active' : ''),
+          href: '#/' + path,
+          'aria-current': active === id ? 'page' : undefined,
+        },
+        [icon(name), el('span', {}, [label])],
+      );
     return el('nav', { class: 'bottom-nav', 'aria-label': t('nav.primary') }, [
-      item('home', 'home', t('nav.home'), () => this.go('')),
-      item('daily', 'daily', t('nav.dailyShort'), () => this.go('daily')),
-      item('shelf', 'star', t('nav.shelf'), () => this.scrollHomeShelf()),
-      item('scores', 'leaderboard', t('nav.scores'), () => this.go('scores')),
-      item('profile', 'profile', t('nav.profile'), () => this.go('profile')),
+      item('home', '', 'home', t('nav.home')),
+      item('daily', 'daily', 'daily', t('nav.dailyShort')),
+      item('shelf', 'library', 'search', t('nav.shelf')),
+      item('scores', 'scores', 'leaderboard', t('nav.scores')),
+      item('profile', 'profile', 'profile', t('nav.profile')),
     ]);
   }
 
@@ -1357,6 +1284,7 @@ export class App {
     this.view.classList.remove('is-game');
     this.powerOn();
     this.markActiveNav('scores');
+    const seq = this.launchSeq;
     const back = arg ? () => this.go('scores') : () => this.go('');
     this.view.append(
       el('div', { class: 'topbar' }, [
@@ -1375,8 +1303,9 @@ export class App {
         ]),
         el('div', { class: 'topbar__title' }, [t('nav.scores')]),
       ]),
-      await renderScores(arg),
     );
+    const scores = await renderScores(arg);
+    if (seq === this.launchSeq) this.view.append(scores, this.bottomNav('scores'));
   }
 
   private renderProfile(): void {
@@ -1442,13 +1371,15 @@ export class App {
   }
 
   // ───────────────────────────── games ─────────────────────────────
-  private async renderGameStart(id: string): Promise<void> {
+  private async renderGameStart(id: string, focus?: string): Promise<void> {
+    const seq = this.launchSeq;
     const meta = getGame(id);
     if (!meta || !meta.available || !meta.loader) {
       void this.renderHome();
       return;
     }
     await preloadScores([meta.id]);
+    if (seq !== this.launchSeq || this.launchPending) return;
     clear(this.view);
     this.view.classList.remove('is-game');
     this.powerOn();
@@ -1499,7 +1430,7 @@ export class App {
             el('div', { class: 'start-stats' }, [
               this.startStat(best ? String(best) : '0', t('start.best')),
               this.startStat(`${mastery}/3`, t('start.mastery')),
-              this.startStat(meta.sessionLength ?? 'quick', t('start.session')),
+              this.startStat(t('dur.' + (meta.sessionLength ?? 'quick')), t('start.session')),
               this.startStat(controls, t('start.controls')),
             ]),
             this.modePicker(meta, mode),
@@ -1540,10 +1471,11 @@ export class App {
               el(
                 'button',
                 {
-                  class: 'btn btn--ghost',
+                  class: 'btn btn--ghost start-favorite',
+                  'aria-pressed': String(isFavorite(meta.id)),
                   onClick: () => {
                     toggleFavorite(meta.id);
-                    void this.renderGameStart(meta.id);
+                    void this.renderGameStart(meta.id, '.start-favorite');
                   },
                 },
                 [icon('star'), isFavorite(meta.id) ? t('tile.saved') : t('tile.favorite')],
@@ -1556,6 +1488,7 @@ export class App {
         ]),
       ]),
     );
+    if (focus) this.view.querySelector<HTMLElement>(focus)?.focus();
   }
 
   private startStat(value: string, label: string): HTMLElement {
@@ -1575,10 +1508,11 @@ export class App {
           'button',
           {
             class: `mode-chip${selected === mode ? ' is-active' : ''}`,
+            'aria-pressed': String(selected === mode),
             onClick: () => {
               this.runModes.set(meta.id, mode);
               audio.sfx('blip');
-              void this.renderGameStart(meta.id);
+              void this.renderGameStart(meta.id, '.mode-chip.is-active');
             },
           },
           [el('b', {}, [this.modeLabel(mode)]), el('span', {}, [this.modeCopy(mode)])],
@@ -1589,19 +1523,16 @@ export class App {
 
   private modeLabel(mode: GameMode): string {
     if (mode === 'practice') return t('mode.practice');
-    if (mode === 'endless') return t('mode.endless');
     return t('mode.challenge');
   }
 
   private modeCopy(mode: GameMode): string {
     if (mode === 'practice') return t('mode.practiceCopy');
-    if (mode === 'endless') return t('mode.endlessCopy');
     return t('mode.challengeCopy');
   }
 
   private startButtonLabel(mode: GameMode): string {
     if (mode === 'practice') return t('start.practice');
-    if (mode === 'endless') return t('start.endless');
     return t('start.challenge');
   }
 
@@ -1617,62 +1548,84 @@ export class App {
   }
 
   private async launchWithCountdown(id: string, mode: GameMode): Promise<void> {
-    const overlay = el('div', { class: 'overlay overlay--count' });
-    const box = el('div', { class: 'start-countdown' }, [
-      el('span', {}, [this.modeLabel(mode)]),
-      el('b', {}, ['3']),
-    ]);
-    overlay.append(box);
-    this.view.append(overlay);
-    const num = box.querySelector('b')!;
-    for (const value of ['3', '2', '1']) {
-      num.textContent = value;
-      audio.sfx('blip');
-      await new Promise((resolve) => window.setTimeout(resolve, 520));
-    }
-    num.textContent = 'GO';
-    await new Promise((resolve) => window.setTimeout(resolve, 260));
-    overlay.remove();
-    await this.launch(id, mode);
-  }
-
-  private async launch(id: string, mode: GameMode = 'challenge'): Promise<void> {
     const meta = getGame(id);
-    if (!meta || !meta.available || !meta.loader) {
-      void this.renderHome();
-      return;
-    }
-    this.markActiveNav(id);
+    if (!meta?.available || !meta.loader || this.launchPending) return;
+    this.launchPending = true;
     const seq = this.launchSeq;
-    const { GameHost } = await this.loadEngineWithSpinner();
-    if (seq !== this.launchSeq) return; // navigated away while the engine was loading
-    this.host = new GameHost(this.view, meta, () => this.go(''));
-    await this.host.start({
-      mode,
-      practice: mode === 'practice',
-      label: mode === 'challenge' ? undefined : this.modeLabel(mode).toUpperCase(),
-    });
+    setPwaRunActive(true);
+    if (!document.documentElement.classList.contains('a11y-reduced-motion')) {
+      const num = el('b', {}, ['3']);
+      const overlay = el('div', { class: 'overlay overlay--count', 'aria-hidden': 'true' }, [
+        el('div', { class: 'start-countdown' }, [el('span', {}, [this.modeLabel(mode)]), num]),
+      ]);
+      this.view.append(overlay);
+      for (const value of ['3', '2', '1']) {
+        if (seq !== this.launchSeq) break;
+        num.textContent = value;
+        audio.sfx('blip');
+        await new Promise((resolve) => window.setTimeout(resolve, 520));
+      }
+      overlay.remove();
+      if (seq !== this.launchSeq) return;
+    }
+    await this.launchRun(
+      meta,
+      {
+        practice: mode === 'practice',
+        label: mode === 'practice' ? this.modeLabel(mode).toUpperCase() : undefined,
+      },
+      () => this.go(''),
+    );
   }
 
-  private async launchDaily(): Promise<void> {
-    const meta = pickDailyGame();
-    if (!meta.available || !meta.loader) {
-      void this.renderHome();
-      return;
-    }
-    this.markActiveNav('daily');
-    const mod = dailyModifier(meta);
+  private async launchDaily({ game, date, modifier, seed }: DailyChallenge): Promise<void> {
+    if (this.launchPending) return;
+    this.launchPending = true;
+    setPwaRunActive(true);
+    await this.launchRun(
+      game,
+      {
+        seed,
+        label: t('home.dailyLabel'),
+        daily: { date, modifier: modifier.id },
+        timeScale: modifier.timeScale,
+        scoreMult: modifier.scoreMult,
+      },
+      () => this.go('daily'),
+    );
+  }
+
+  private async launchRun(meta: GameMeta, options: RunOptions, onExit: () => void): Promise<void> {
     const seq = this.launchSeq;
-    const { GameHost } = await this.loadEngineWithSpinner();
-    if (seq !== this.launchSeq) return;
-    this.host = new GameHost(this.view, meta, () => this.go(''));
-    await this.host.start({
-      seed: dailySeed(),
-      label: t('home.dailyLabel'),
-      daily: true,
-      timeScale: mod.timeScale,
-      scoreMult: mod.scoreMult,
-    });
+    try {
+      const { GameHost } = await this.loadEngineWithSpinner();
+      if (seq !== this.launchSeq) return;
+      audio.stopMusic();
+      this.host = new GameHost(this.view, meta, onExit);
+      await this.host.start(options);
+    } catch (error) {
+      if (seq !== this.launchSeq) return;
+      console.warn('[game] could not launch', error);
+      this.teardownGame();
+      this.launchPending = false;
+      setPwaRunActive(false);
+      audio.startMusic();
+      clear(this.view);
+      this.view.classList.remove('is-game');
+      const retry = el('button', { class: 'btn btn--primary', onClick: () => this.route() }, [
+        t('game.retry'),
+      ]);
+      this.view.append(
+        el('div', { class: 'scroll start-sheet' }, [
+          el('div', { class: 'panel' }, [
+            el('p', { role: 'status' }, [t('game.startFailed')]),
+            retry,
+            el('button', { class: 'btn btn--ghost', onClick: () => this.go('') }, [t('game.home')]),
+          ]),
+        ]),
+      );
+      retry.focus();
+    }
   }
 
   private teardownGame(): void {

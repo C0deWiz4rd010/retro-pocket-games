@@ -145,11 +145,7 @@ export default function createGame(ctx: GameContext): Game {
       if (next) guess(next);
     }
   });
-  const onKey = (e: KeyboardEvent): void => {
-    const letter = e.key.toUpperCase();
-    if (/^[A-Z]$/.test(letter)) guess(letter);
-  };
-  window.addEventListener('keydown', onKey);
+  const offLetter = ctx.input.on('letter', guess);
 
   function draw(): void {
     cleanTemps();
@@ -221,7 +217,7 @@ export default function createGame(ctx: GameContext): Game {
     destroy() {
       offTap();
       offDown();
-      window.removeEventListener('keydown', onKey);
+      offLetter();
       cleanTemps();
       layer.destroy({ children: true });
     },

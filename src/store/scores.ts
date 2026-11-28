@@ -1,5 +1,7 @@
-import { read, write } from '@data/db';
+import { read, readMany, reportSaveError, updateRecord, updateRunRecords } from '@data/db';
 import { GameScoresSchema, type GameScores } from '@data/schemas';
+import { profile, type RunReward } from './profile';
+import type { Profile } from '@data/schemas';
 
 const cache = new Map<string, GameScores>();
 const defaults = (): GameScores => GameScoresSchema.parse({});
@@ -7,8 +9,8 @@ const defaults = (): GameScores => GameScoresSchema.parse({});
 export async function loadScores(gameId: string): Promise<GameScores> {
   if (cache.has(gameId)) return cache.get(gameId) as GameScores;
   const s = await read('scores', gameId, GameScoresSchema, defaults());
-  cache.set(gameId, s);
-  return s;
+  if (!cache.has(gameId)) cache.set(gameId, s);
+  return cache.get(gameId)!;
 }
 
 export function getBest(gameId: string): number {
@@ -33,31 +35,39 @@ export function clearAllLastPlayed(): void {
     if (s.lastPlayed > 0) {
       const next: GameScores = { ...s, lastPlayed: 0 };
       cache.set(id, next);
-      void write('scores', id, next);
+      void updateRecord('scores', id, GameScoresSchema, defaults(), (current) => ({
+        ...current,
+        lastPlayed: current.lastPlayed > s.lastPlayed ? current.lastPlayed : 0,
+      }))
+        .then((saved) => cache.set(id, saved))
+        .catch(reportSaveError);
     }
   }
 }
 
 /**
- * Record a finished run. Returns whether it's a new personal best.
+ * Record a finished run. Returns the previous best and rewards from the same transaction.
  * Live in-game score is NOT persisted — only the final result, per docs/07.
  */
 export async function submitScore(
   gameId: string,
   score: number,
-  custom?: Record<string, number>,
-): Promise<boolean> {
-  const current = await loadScores(gameId);
-  const isBest = score > current.best;
-  const next: GameScores = {
-    best: Math.max(current.best, score),
-    lastPlayed: Date.now(),
-    history: [...current.history, { score, at: Date.now() }].slice(-50),
-    custom: mergeCustom(current.custom, custom),
-  };
-  cache.set(gameId, next);
-  await write('scores', gameId, next);
-  return isBest;
+  custom: Record<string, number>,
+  reward: (p: Profile, previousBest: number) => RunReward,
+): Promise<{ prevBest: number; reward: RunReward }> {
+  const at = Date.now();
+  const saved = await updateRunRecords('scores', gameId, GameScoresSchema, (current, p) => ({
+    record: {
+      best: Math.max(current.best, score),
+      lastPlayed: Math.max(current.lastPlayed, at),
+      history: [...current.history, { score, at }].slice(-50),
+      custom: mergeCustom(current.custom, custom),
+    },
+    result: { prevBest: current.best, reward: reward(p, current.best) },
+  }));
+  cache.set(gameId, saved.record);
+  profile.set(saved.profile);
+  return saved.result;
 }
 
 function mergeCustom(
@@ -72,5 +82,10 @@ function mergeCustom(
 
 /** Preload high scores for a list of games (home tiles). */
 export async function preloadScores(ids: string[]): Promise<void> {
-  await Promise.all(ids.map((id) => loadScores(id)));
+  const missing = ids.filter((id) => !cache.has(id));
+  if (!missing.length) return;
+  const scores = await readMany('scores', missing, GameScoresSchema, defaults());
+  missing.forEach((id, index) => {
+    if (!cache.has(id)) cache.set(id, scores[index]!);
+  });
 }

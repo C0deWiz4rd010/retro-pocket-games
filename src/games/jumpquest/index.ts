@@ -6,7 +6,7 @@ export default function createGame(ctx: GameContext): Game {
   const W = ctx.width;
   const H = ctx.height;
   const { layer, g, sparks } = makeLayer(ctx);
-  const player = { x: W * 0.2, y: H - 120, vx: 0, vy: 0, grounded: false };
+  const player = { x: W * 0.2, y: H - 64, vx: 0, vy: 0, grounded: true };
   const plats: {
     x: number;
     y: number;
@@ -35,7 +35,17 @@ export default function createGame(ctx: GameContext): Game {
   let shield = 0; // Feature: shield absorbs one enemy hit
   ctx.hud.setScore(0);
   ctx.hud.setLabel('CLIMB');
-  for (let y = H - 64; y > -1200; y -= 76) {
+  plats.push({
+    x: player.x - 38,
+    y: player.y,
+    w: 76,
+    moving: false,
+    vx: 0,
+    spring: false,
+    breakable: false,
+    broken: 0,
+  });
+  for (let y = H - 140; y > -1200; y -= 76) {
     const x = 28 + ctx.rng.next() * (W - 96);
     const moving = ctx.rng.next() < 0.26;
     const breakable = !moving && ctx.rng.next() < 0.18; // Feature: crumbling platforms

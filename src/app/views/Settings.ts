@@ -1,8 +1,8 @@
 import { el } from '@utils/dom';
-import { settings, updateSettings } from '@store/settings';
+import { flushSettings, settings, updateSettings } from '@store/settings';
 import { audio } from '@core/AudioManager';
 import { haptics } from '@core/Haptics';
-import { exportAll, importAll, wipeAll } from '@data/db';
+import { exportAll, importAll, resetProgress } from '@data/db';
 import type { Action } from '@core/InputManager';
 import { ensureLocale, t } from '@i18n/index';
 import { openDialog } from '@ui/dialog';
@@ -21,6 +21,7 @@ export function renderSettings(): HTMLElement {
 
 function rows(rerender: () => void): HTMLElement[] {
   const s = settings();
+  const dataStatus = el('p', { class: 'data-status', role: 'status' });
 
   const seg = <T extends string>(current: T, opts: Opt<T>[], onPick: (v: T) => void): HTMLElement =>
     el(
@@ -325,10 +326,12 @@ function rows(rerender: () => void): HTMLElement[] {
 
     el('div', { class: 'section-title' }, [t('settings.data')]),
     el('div', { class: 'panel__row', style: 'padding:8px 0 8px' }, [
-      el('button', { class: 'btn btn--ghost btn--block', onClick: () => void doExport() }, [
-        `⬇ ${t('settings.export')}`,
-      ]),
-      el('button', { class: 'btn btn--ghost btn--block', onClick: () => doImport() }, [
+      el(
+        'button',
+        { class: 'btn btn--ghost btn--block', onClick: () => void doExport(dataStatus) },
+        [`⬇ ${t('settings.export')}`],
+      ),
+      el('button', { class: 'btn btn--ghost btn--block', onClick: () => doImport(dataStatus) }, [
         `⬆ ${t('settings.import')}`,
       ]),
     ]),
@@ -342,6 +345,7 @@ function rows(rerender: () => void): HTMLElement[] {
         [`⟲ ${t('settings.reset')}`],
       ),
     ]),
+    dataStatus,
     el('div', { class: 'footnote' }, [
       `${t('settings.footer')} · v${import.meta.env.VITE_APP_VERSION ?? '0.0.0'}`,
     ]),
@@ -373,47 +377,48 @@ function codeLabel(code: string): string {
   return code;
 }
 
-async function doExport(): Promise<void> {
-  const data = await exportAll();
-  const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = 'retro-pocket-save.json';
-  a.click();
-  URL.revokeObjectURL(url);
+async function doExport(status: HTMLElement): Promise<void> {
+  status.textContent = '';
+  try {
+    await flushSettings();
+    const data = await exportAll();
+    const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'retro-pocket-save.json';
+    a.click();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    status.textContent = t('settings.exportDone');
+  } catch {
+    status.textContent = t('settings.exportFail');
+  }
 }
 
-/** Restore progress from a previously exported JSON backup, then reload. */
-function doImport(): void {
+function doImport(status: HTMLElement): void {
   const input = el('input', {
     type: 'file',
-    accept: 'application/json',
+    accept: '.json,application/json',
+    'aria-label': t('settings.import'),
     hidden: true,
-  }) as HTMLInputElement;
-  input.addEventListener('change', () => {
+  });
+  input.addEventListener('cancel', () => input.remove(), { once: true });
+  input.addEventListener('change', async () => {
     const file = input.files?.[0];
+    input.remove();
     if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      try {
-        const data = JSON.parse(String(reader.result));
-        void importAll(data)
-          .then((n) => {
-            audio.sfx('coin');
-            window.alert(t('settings.importDone', { n }));
-            location.reload();
-          })
-          .catch(() => window.alert(t('settings.importFail')));
-      } catch {
-        window.alert(t('settings.importFail'));
-      }
-    };
-    reader.readAsText(file);
+    status.textContent = '';
+    try {
+      const data: unknown = JSON.parse(await file.text());
+      await flushSettings();
+      await importAll(data);
+      location.reload();
+    } catch {
+      status.textContent = t('settings.importFail');
+    }
   });
   document.body.append(input);
   input.click();
-  window.setTimeout(() => input.remove(), 1000);
 }
 
 /** Two-step confirmation overlay so progress can't be wiped by accident. */
@@ -423,6 +428,7 @@ function confirmReset(): void {
     { class: 'btn btn--ghost btn--block', onClick: () => dlg.close() },
     [t('settings.cancel')],
   );
+  const status = el('p', { class: 'data-status', role: 'status' });
   const panel = el('div', { class: 'panel' }, [
     el('div', { class: 'panel__title' }, [t('settings.reset')]),
     el('div', { style: 'font-size:15px' }, [t('settings.resetConfirm')]),
@@ -430,11 +436,21 @@ function confirmReset(): void {
       'button',
       {
         class: 'btn btn--danger btn--block',
-        onClick: () => void wipeAll().then(() => location.reload()),
+        onClick: (event: Event) => {
+          const button = event.currentTarget as HTMLButtonElement;
+          button.disabled = true;
+          void resetProgress()
+            .then(() => location.reload())
+            .catch(() => {
+              status.textContent = t('settings.resetFail');
+              button.disabled = false;
+            });
+        },
       },
       [t('settings.resetYes')],
     ),
     cancelBtn,
+    status,
   ]);
   const dlg = openDialog({
     parent: document.querySelector<HTMLElement>('.screen__view') ?? document.body,

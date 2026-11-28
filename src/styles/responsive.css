@@ -98,18 +98,6 @@
   }
 }
 
-/* ── Console skin: tiles are ~100px wide, so show only what fits ── */
-:root[data-skin='console'] .tile {
-  /* The cover is absolutely positioned; the body (the only in-flow child) belongs at the bottom. */
-  justify-content: flex-end;
-}
-:root[data-skin='console'] .tile__stats,
-:root[data-skin='console'] .tile__meta,
-:root[data-skin='console'] .tile__custom,
-:root[data-skin='console'] .tile__play {
-  display: none;
-}
-
 /* ── Game-over panel: the actions stay reachable however tall the stats get ── */
 .panel__actions {
   position: sticky;
@@ -127,11 +115,6 @@
     margin: 0 -16px -14px;
     padding: 14px 16px 14px;
   }
-}
-
-/* ── Console tiles: one badge is plenty on a 100px card ── */
-:root[data-skin='console'] .tile__badges .tile__badge:nth-child(n + 2) {
-  display: none;
 }
 
 /* ── Touch: every tappable control reaches the 44px comfort size ── */

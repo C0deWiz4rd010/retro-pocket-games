@@ -1,8 +1,8 @@
 import type { GameMeta } from '@core/Registry';
-import { emojiSrc } from '@utils/glyph';
+import { ART_COLUMNS, CARTRIDGE_ART } from '@ui/cartridgeArt';
 import { t } from '@i18n/index';
 
-/** Load an image URL into an HTMLImageElement (for drawing emoji art onto the canvas). */
+/** Load an image URL into an HTMLImageElement (for drawing cartridge art onto the canvas). */
 function loadImage(src: string): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
     const img = new Image();
@@ -73,26 +73,39 @@ export async function shareScoreCard(
   ctx.font = '700 44px Inter, system-ui, sans-serif';
   ctx.fillText('● RETRO POCKET', W / 2, 200);
 
-  // game glyph + title — draw the OpenMoji SVG when available, else fall back to text
-  const glyphUrl = emojiSrc(meta.glyph);
-  let drewGlyphImg = false;
-  if (glyphUrl) {
+  const slot = CARTRIDGE_ART[meta.id];
+  let drewArtwork = false;
+  if (slot !== undefined) {
     try {
-      const img = await loadImage(glyphUrl);
-      const gs = 200;
-      ctx.drawImage(img, (W - gs) / 2, 300, gs, gs);
-      drewGlyphImg = true;
+      const image = await loadImage(import.meta.env.BASE_URL + 'cartridge-art.png');
+      const cell = image.naturalWidth / ART_COLUMNS;
+      const size = 220;
+      ctx.save();
+      ctx.imageSmoothingEnabled = false;
+      ctx.drawImage(
+        image,
+        (slot % ART_COLUMNS) * cell,
+        Math.floor(slot / ART_COLUMNS) * cell,
+        cell,
+        cell,
+        (W - size) / 2,
+        286,
+        size,
+        size,
+      );
+      ctx.restore();
+      drewArtwork = true;
     } catch {
-      /* fall back to text glyph below */
+      // The text glyph also works if an image fails to decode.
     }
   }
-  if (!drewGlyphImg) {
+  if (!drewArtwork) {
     ctx.font = '180px serif';
     ctx.fillText(meta.glyph, W / 2, 470);
   }
   ctx.fillStyle = text;
   ctx.font = '800 84px Inter, system-ui, sans-serif';
-  ctx.fillText(meta.title.toUpperCase(), W / 2, 600);
+  ctx.fillText(meta.title.toUpperCase(), W / 2, 600, W - 200);
 
   // score
   ctx.fillStyle = muted;

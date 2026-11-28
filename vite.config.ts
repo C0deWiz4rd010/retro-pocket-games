@@ -31,8 +31,20 @@ export default defineConfig({
   build: {
     target: 'es2022',
     sourcemap: false,
-    // No manualChunks for pixi.js: the engine is reached only through dynamic imports (see
-    // App.loadEngine), so Rollup splits it out of the entry chunk and keeps it off the home path.
+    manifest: true,
+    rolldownOptions: {
+      output: {
+        codeSplitting: {
+          groups: [
+            {
+              name: 'pixi',
+              test: /[\\/]node_modules[\\/]pixi\.js[\\/]/,
+              includeDependenciesRecursively: false,
+            },
+          ],
+        },
+      },
+    },
     chunkSizeWarningLimit: 800,
   },
   plugins: [
@@ -70,6 +82,9 @@ export default defineConfig({
       },
       workbox: {
         globPatterns: ['**/*.{js,css,html,svg,png,woff2}'],
+        // The emoji sprite already contains these glyphs, including those used in menus.
+        globIgnores: ['**/node_modules/**/*', 'emoji/[0-9A-F]*.svg'],
+        clientsClaim: true,
         navigateFallback: 'index.html',
         // Every chunk (engine + all 85 games) is precached above, so a separate runtime cache
         // for /assets/ would only duplicate storage.

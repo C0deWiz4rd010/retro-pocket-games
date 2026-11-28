@@ -272,30 +272,24 @@ export const ACHIEVEMENTS: Achievement[] = [
     test: (x) => x.gamesPlayed >= 250,
   },
 
-  ...GAMES.filter((g) => g.available).map(
-    (g): Achievement => ({
-      id: `${g.id}-signature`,
-      title: `${g.title} Specialist`,
-      desc: `Beat the signature score in ${g.title}`,
-      icon: g.glyph,
-      tokens: 7,
-      test: (x) =>
-        x.gameId === g.id && x.score >= Math.round((g.reward?.targetScore ?? 1000) * 1.15),
-    }),
-  ),
+  ...GAMES.filter((g) => g.available).map((g): Achievement => ({
+    id: `${g.id}-signature`,
+    title: `${g.title} Specialist`,
+    desc: `Beat the signature score in ${g.title}`,
+    icon: g.glyph,
+    tokens: 7,
+    test: (x) => x.gameId === g.id && x.score >= Math.round((g.reward?.targetScore ?? 1000) * 1.15),
+  })),
   // Entry-level badge for games that don't have a hand-authored milestone yet, so every
   // title carries at least a starter + specialist pair (docs/11 §10).
-  ...GAMES.filter((g) => g.available && !CURATED_ACH_GAMES.has(g.id)).map(
-    (g): Achievement => ({
-      id: `${g.id}-rookie`,
-      title: `${g.title} Rookie`,
-      desc: `Score ${Math.round((g.reward?.targetScore ?? 1000) * 0.5)} in ${g.title}`,
-      icon: g.glyph,
-      tokens: 3,
-      test: (x) =>
-        x.gameId === g.id && x.score >= Math.round((g.reward?.targetScore ?? 1000) * 0.5),
-    }),
-  ),
+  ...GAMES.filter((g) => g.available && !CURATED_ACH_GAMES.has(g.id)).map((g): Achievement => ({
+    id: `${g.id}-rookie`,
+    title: `${g.title} Rookie`,
+    desc: `Score ${Math.round((g.reward?.targetScore ?? 1000) * 0.5)} in ${g.title}`,
+    icon: g.glyph,
+    tokens: 3,
+    test: (x) => x.gameId === g.id && x.score >= Math.round((g.reward?.targetScore ?? 1000) * 0.5),
+  })),
 
   // ── meta achievements (lifetime / cross-game) ──
   {

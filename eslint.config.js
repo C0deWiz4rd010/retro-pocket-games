@@ -9,6 +9,7 @@ export default tseslint.config(
       'dev-dist/**',
       'node_modules/**',
       'coverage/**',
+      'test-results/**',
       'scripts/**',
       '*.config.js',
       '*.config.ts',

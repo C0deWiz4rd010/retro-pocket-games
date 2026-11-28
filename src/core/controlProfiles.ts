@@ -13,6 +13,8 @@ export interface ControlProfile {
   preset: 'grid' | 'falling' | 'swipe' | 'tap' | 'drag' | 'shooter' | 'vector' | 'dual' | 'none';
   surfaces: TouchSurface[];
   pointerMode: PointerMode;
+  /** Explicit keyboard pointer for games with a separate hint or assist action. */
+  keyboardAim?: boolean;
   primaryActions: ControlActionHint[];
   /** Optional secondary on-screen button for tap/swipe games whose D-pad is hidden
    * (e.g. minesweeper flag toggle, puzzle hint). `label` is an i18n key. */
@@ -96,6 +98,17 @@ const explicit: Record<string, ControlProfile> = {
   tetris: CONTROL_PROFILES.falling,
   g2048: { ...CONTROL_PROFILES.swipe, assist: { action: 'b', label: 'assist.undo' } },
   match3: CONTROL_PROFILES.tap,
+  checkers: CONTROL_PROFILES.tap,
+  battleship: {
+    ...CONTROL_PROFILES.tap,
+    keyboardAim: true,
+    assist: { action: 'b', label: 'assist.sonar' },
+  },
+  reversi: {
+    ...CONTROL_PROFILES.tap,
+    keyboardAim: true,
+    assist: { action: 'b', label: 'assist.hint' },
+  },
   sokoban: {
     ...CONTROL_PROFILES.grid,
     primaryActions: [
@@ -105,7 +118,11 @@ const explicit: Record<string, ControlProfile> = {
   },
   minesweeper: { ...CONTROL_PROFILES.tap, assist: { action: 'a', label: 'assist.flag' } },
   memory: CONTROL_PROFILES.tap,
-  lightsout: { ...CONTROL_PROFILES.tap, assist: { action: 'b', label: 'assist.hint' } },
+  lightsout: {
+    ...CONTROL_PROFILES.tap,
+    keyboardAim: true,
+    assist: { action: 'b', label: 'assist.hint' },
+  },
   mastermind: { ...CONTROL_PROFILES.tap, assist: { action: 'select', label: 'assist.hint' } },
   simon: CONTROL_PROFILES.tap,
   blackjack: CONTROL_PROFILES.tap,

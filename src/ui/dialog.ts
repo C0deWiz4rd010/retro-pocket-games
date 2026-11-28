@@ -16,16 +16,25 @@ export function trapFocus(
 ): () => void {
   const focusables = (): HTMLElement[] =>
     [...panel.querySelectorAll<HTMLElement>(FOCUSABLE)].filter(
-      (n) => !n.hasAttribute('disabled') && n.offsetParent !== null,
+      (node) =>
+        !node.matches(':disabled') &&
+        node.tabIndex >= 0 &&
+        !node.closest('[inert]') &&
+        node.getClientRects().length > 0,
     );
-  (initialFocus ?? focusables()[0])?.focus();
+  const first = initialFocus ?? focusables()[0];
+  if (!first && !panel.hasAttribute('tabindex')) panel.tabIndex = -1;
+  (first ?? panel).focus();
   const onKey = (e: KeyboardEvent): void => {
     if (e.key !== 'Tab') return;
     const items = focusables();
-    if (!items.length) return;
+    if (!items.length) {
+      e.preventDefault();
+      return;
+    }
     const first = items[0]!;
     const last = items[items.length - 1]!;
-    if (e.shiftKey && document.activeElement === first) {
+    if (e.shiftKey && (document.activeElement === first || document.activeElement === panel)) {
       e.preventDefault();
       last.focus();
     } else if (!e.shiftKey && document.activeElement === last) {

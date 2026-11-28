@@ -25,12 +25,11 @@ describe('streak math', () => {
     expect(nextStreak('2026-06-01', 9, '2026-06-03')).toBe(1);
   });
 
-  it('displayStreak previews today without double counting', () => {
-    // not played today yet, last was yesterday → would become prev+1
-    expect(displayStreak('2026-06-01', 3, '2026-06-02')).toBe(4);
-    // already played today → shows current
+  it('displays only an earned and active streak', () => {
+    expect(displayStreak('', 0, '2026-06-02')).toBe(0);
+    expect(displayStreak('2026-06-01', 3, '2026-06-02')).toBe(3);
     expect(displayStreak('2026-06-02', 4, '2026-06-02')).toBe(4);
-    // broken → 1
-    expect(displayStreak('2026-05-20', 7, '2026-06-02')).toBe(1);
+    expect(displayStreak('2026-05-20', 7, '2026-06-02')).toBe(0);
+    expect(displayStreak('2026-06-03', 7, '2026-06-02')).toBe(0);
   });
 });

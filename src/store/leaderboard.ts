@@ -1,4 +1,4 @@
-import { read, write } from '@data/db';
+import { read, updateRecord } from '@data/db';
 import { LeaderboardSchema, type Leaderboard } from '@data/schemas';
 import { normalizeName, qualifies as qualifiesPure, insertEntry } from './leaderboardMath';
 
@@ -8,8 +8,8 @@ const defaults = (): Leaderboard => LeaderboardSchema.parse({});
 export async function loadLeaderboard(gameId: string): Promise<Leaderboard> {
   if (cache.has(gameId)) return cache.get(gameId) as Leaderboard;
   const lb = await read('leaderboard', gameId, LeaderboardSchema, defaults());
-  cache.set(gameId, lb);
-  return lb;
+  if (!cache.has(gameId)) cache.set(gameId, lb);
+  return cache.get(gameId)!;
 }
 
 export function getEntries(gameId: string): Leaderboard['entries'] {
@@ -22,13 +22,19 @@ export function qualifies(gameId: string, score: number): boolean {
 }
 
 export async function addEntry(gameId: string, name: string, score: number): Promise<number> {
-  const lb = await loadLeaderboard(gameId);
-  const { entries, rank } = insertEntry(lb.entries, {
-    name: normalizeName(name),
-    score,
-    at: Date.now(),
-  });
-  cache.set(gameId, { entries });
-  await write('leaderboard', gameId, { entries });
+  let rank = 0;
+  const entry = { name: normalizeName(name), score, at: Date.now() };
+  const next = await updateRecord(
+    'leaderboard',
+    gameId,
+    LeaderboardSchema,
+    defaults(),
+    (current) => {
+      const result = insertEntry(current.entries, entry);
+      rank = result.rank;
+      return { entries: result.entries };
+    },
+  );
+  cache.set(gameId, next);
   return rank;
 }

@@ -13,9 +13,9 @@ import { onSettingsChange } from '@store/settings';
 import { RNG } from '@utils/rng';
 import { el, clear } from '@utils/dom';
 import { submitScore, getBest, loadScores } from '@store/scores';
-import { awardRun, addPlayTime } from '@store/profile';
+import { applyRunReward, addPlayTime, type RunReward } from '@store/profile';
 import { evaluateAchievements, buildContext, type Achievement } from '@store/achievements';
-import { recordDailyResult, currentStreak } from '@store/dailyStore';
+import { daily, recordDailyResult, currentStreak } from '@store/dailyStore';
 import { loadLeaderboard, qualifies, addEntry } from '@store/leaderboard';
 import { hasSeenTutorial, markTutorialSeen, playerName, setPlayerName } from '@store/prefs';
 import { settings, updateSettings } from '@store/settings';
@@ -27,10 +27,13 @@ import { t, hintLabel, gameBlurb, gameTutorialSteps } from '@i18n/index';
 import { icon } from '@ui/icons';
 import { markAsDialog, trapFocus } from '@ui/dialog';
 import { enterPop } from '@ui/motion';
+import { reportSaveError } from '@data/db';
+import type { DailyModifier } from './daily';
+import type { Profile } from '@data/schemas';
 import { announce } from '@ui/announce';
 import { attachTooltip } from '@ui/tooltip';
 import type { Game, GameContext, Hud } from '@core/types';
-import type { GameMeta, GameMode } from '@core/Registry';
+import type { GameMeta } from '@core/Registry';
 
 /**
  * Short landscape screens (phones on their side): too little height for controls below the
@@ -41,10 +44,9 @@ export const SIDE_CONTROLS_QUERY = '(orientation: landscape) and (max-height: 52
 export interface RunOptions {
   seed?: number;
   label?: string; // e.g. "DAILY" banner
-  daily?: boolean; // counts toward the daily streak
+  daily?: { date: string; modifier: DailyModifier['id'] };
   timeScale?: number; // daily modifier: simulation speed multiplier
   scoreMult?: number; // daily modifier: score multiplier applied at game over
-  mode?: GameMode;
   practice?: boolean; // does not save scores, rewards, daily streaks, or achievements
 }
 
@@ -67,7 +69,9 @@ export class GameHost {
   /** Bumped on every start/teardown; stale ctx callbacks from an old run compare against it. */
   private runId = 0;
   private destroyed = false;
-  private startedAt = 0;
+  private mounted = false;
+  private activeSince: number | null = null;
+  private activeMs = 0;
   private opts: RunOptions = {};
 
   private hudScore!: HTMLElement;
@@ -96,6 +100,17 @@ export class GameHost {
   private setRunning(on: boolean): void {
     this.running = on;
     this.input.setBlocked(!on);
+    if (on) {
+      this.activeSince ??= performance.now();
+      pixi.canvas.focus({ preventScroll: true });
+    } else if (this.activeSince !== null) {
+      this.activeMs += performance.now() - this.activeSince;
+      this.activeSince = null;
+    }
+  }
+
+  private isCurrent(runId: number): boolean {
+    return !this.destroyed && this.runId === runId;
   }
 
   async start(opts: RunOptions = {}): Promise<void> {
@@ -103,8 +118,8 @@ export class GameHost {
     this.ended = false;
     this.paused = false;
     const runId = ++this.runId;
-    this.startedAt = performance.now();
-    await Promise.all([
+    const [mod] = await Promise.all([
+      this.meta.loader!(),
       loadScores(this.meta.id),
       loadLeaderboard(this.meta.id),
       // Canvas text rasterises on creation; without this a cold start can bake in the fallback font.
@@ -113,6 +128,9 @@ export class GameHost {
         new Promise((resolve) => window.setTimeout(resolve, 1500)),
       ]).catch(() => undefined),
     ]);
+    if (!this.isCurrent(runId)) return;
+    this.mounted = true;
+    this.input.setBlocked(true);
     audio.unlock();
     void wakeLock.request();
     pixi.setVirtual(this.meta.virtual.w, this.meta.virtual.h);
@@ -127,6 +145,7 @@ export class GameHost {
       controlsForGame({ id: this.meta.id, kit: this.meta.kit, orientation: this.meta.orientation });
     this.input.configure({
       gamepadDeadzone: profile.gamepadDeadzone,
+      keyboardAim: profile.keyboardAim,
       keyMap: keyMapFromBindings(settings().keyBindings),
     });
     this.input.attach(pixi.canvas, pixi.screenToVirtual);
@@ -134,6 +153,7 @@ export class GameHost {
     this.cleanups.push(this.input.on('cursor', ({ x, y }) => this.moveAimCursor(x, y)));
     // Identify the play surface for assistive tech (canvas content is otherwise opaque).
     pixi.canvas.setAttribute('role', 'img');
+    pixi.canvas.tabIndex = 0;
     pixi.canvas.setAttribute('aria-label', this.meta.title);
 
     const ctx: GameContext = {
@@ -152,9 +172,12 @@ export class GameHost {
       },
     };
 
-    const mod = await this.meta.loader!();
-    if (this.destroyed) return;
-    this.game = await mod.default(ctx);
+    const game = await mod.default(ctx);
+    if (!this.isCurrent(runId)) {
+      game.destroy();
+      return;
+    }
+    this.game = game;
 
     // Start the render loop (idle in menus), then CRT shader (if enabled) + FPS meter.
     pixi.setActive(true);
@@ -194,9 +217,18 @@ export class GameHost {
       this.setRunning(false);
       const ov = showTutorial(this.meta, () => {
         markTutorialSeen(this.meta.id);
-        this.setRunning(true);
+        this.activateRun();
       });
       this.screenView.append(ov);
+    } else {
+      this.activateRun();
+    }
+  }
+
+  private activateRun(): void {
+    if (document.visibilityState === 'hidden') {
+      this.paused = true;
+      this.showPauseMenu();
     } else {
       this.setRunning(true);
     }
@@ -234,7 +266,9 @@ export class GameHost {
     this.lastHudLives = 0;
     this.lastHudLabel = labelText;
     // Show the current best to beat (if any) as a subtle HUD badge.
-    const best = getBest(this.meta.id);
+    const best = this.opts.daily
+      ? (daily().results[this.opts.daily.date]?.score ?? 0)
+      : getBest(this.meta.id);
     this.hudBest = el('div', { class: 'hud__best' }, [best > 0 ? `★ ${best}` : '']);
     const muteBtn = el(
       'button',
@@ -252,12 +286,12 @@ export class GameHost {
     );
     const pauseBtn = el(
       'button',
-      { class: 'iconbtn', 'aria-label': t('game.paused'), onClick: () => this.pause() },
+      { class: 'iconbtn', 'aria-label': t('game.pause'), onClick: () => this.pause() },
       ['⏸'],
     );
     attachTooltip(muteBtn, t('settings.sfx'));
     pauseBtn.replaceChildren(icon('pause'));
-    attachTooltip(pauseBtn, t('game.paused'));
+    attachTooltip(pauseBtn, t('game.pause'));
     // Fullscreen toggle for a more app-like, immersive mobile feel (#10/#22).
     const fsGlyph = (): string => (document.fullscreenElement ? '⛗' : '⛶');
     const fsBtn = el(
@@ -389,7 +423,8 @@ export class GameHost {
    * it, so an interrupted touch (call, notification, gesture) can never leave an input stuck.
    */
   private holdHandlers(action: Action): Record<string, EventListener> {
-    const release = (): void => this.input.release(action);
+    const source = (event: Event): string => 'touch:' + (event as PointerEvent).pointerId;
+    const release = (event: Event): void => this.input.release(action, source(event));
     return {
       onPointerdown: (e: Event) => {
         e.preventDefault();
@@ -399,7 +434,7 @@ export class GameHost {
         } catch {
           /* capture is best-effort */
         }
-        this.input.press(action);
+        this.input.press(action, source(e));
         haptics.tick();
       },
       onPointerup: release,
@@ -613,7 +648,7 @@ export class GameHost {
         t('game.back'),
       ]),
     );
-    this.showOverlay(el('div', { class: 'panel' }, rows));
+    this.showOverlay(el('div', { class: 'panel run-summary' }, rows));
   }
 
   /** Pause sub-panel: a short rules / how-to-play blurb. */
@@ -637,7 +672,7 @@ export class GameHost {
         t('game.back'),
       ]),
     );
-    this.showOverlay(el('div', { class: 'panel' }, rows));
+    this.showOverlay(el('div', { class: 'panel run-summary' }, rows));
   }
 
   /** Pause sub-panel: accessibility toggles mirrored from the main settings. */
@@ -763,7 +798,7 @@ export class GameHost {
     const tick = (): void => {
       if (n <= 0) {
         overlay.remove();
-        this.setRunning(true);
+        this.activateRun();
         return;
       }
       num.textContent = String(n);
@@ -782,7 +817,12 @@ export class GameHost {
   private async restart(): Promise<void> {
     const opts = this.opts;
     this.teardown();
-    await this.start(opts);
+    try {
+      await this.start(opts);
+    } catch (error) {
+      console.warn('[game] restart failed', error);
+      this.exit();
+    }
   }
 
   private exit(): void {
@@ -801,40 +841,73 @@ export class GameHost {
     audio.sfx('gameover');
     haptics.bump();
 
-    // Daily modifier score multiplier (1 for normal play).
-    const mult = this.opts.scoreMult ?? 1;
-    const score = mult !== 1 ? Math.round(rawScore * mult) : rawScore;
+    const runId = this.runId;
+    const options = this.opts;
+    const activeMs = this.activeMs;
+    this.activeMs = 0;
+    const isDaily = Boolean(options.daily);
+    const practice = Boolean(options.practice);
+    const mult = options.scoreMult ?? 1;
+    const baseScore = Number.isFinite(rawScore) ? Math.round(rawScore) : 0;
+    const score = Math.round(baseScore * mult);
+    let prevBest =
+      isDaily && options.daily
+        ? (daily().results[options.daily.date]?.score ?? 0)
+        : getBest(this.meta.id);
+    let isBest = false;
+    let saved = practice;
+    let unlocked: Achievement[] = [];
+    let reward: RunReward = {
+      leveledUp: false,
+      newLevel: 0,
+      xpGain: 0,
+      tokenGain: 0,
+      breakdown: { base: 0, score: 0, improvement: 0, daily: 0, mastery: 0 },
+    };
+    if (!practice) {
+      try {
+        const compute = (p: Profile, previousBest: number, firstDaily = false): RunReward =>
+          applyRunReward(
+            p,
+            this.meta.id,
+            baseScore,
+            {
+              reward: this.meta.reward,
+              previousBest: previousBest / mult,
+              daily: firstDaily,
+              masteryRank: isDaily ? 0 : this.masteryRankForRun(score, custom),
+            },
+            activeMs,
+          );
+        const result = options.daily
+          ? await recordDailyResult(
+              options.daily.date,
+              {
+                gameId: this.meta.id,
+                score,
+                modifier: options.daily.modifier,
+              },
+              compute,
+            )
+          : await submitScore(this.meta.id, score, custom, compute);
+        prevBest = result.prevBest;
+        reward = result.reward;
+        const streak =
+          'streak' in result && typeof result.streak === 'number' ? result.streak : currentStreak();
+        saved = true;
+        isBest = score > prevBest;
+        unlocked = evaluateAchievements(
+          buildContext(isDaily ? '' : this.meta.id, baseScore, isDaily ? {} : custom, streak),
+        );
+      } catch (error) {
+        console.warn('[game] save failed', error);
+        reportSaveError();
+      }
+    }
 
-    const practice = Boolean(this.opts.practice);
-    const prevBest = getBest(this.meta.id);
-    const isBest = practice ? false : await submitScore(this.meta.id, score, custom);
-    const masteryRank = this.masteryRankForRun(score, custom);
-    const reward = practice
-      ? {
-          leveledUp: false,
-          newLevel: 0,
-          xpGain: 0,
-          tokenGain: 0,
-          breakdown: { base: 0, score: 0, improvement: 0, daily: 0, mastery: 0 },
-        }
-      : awardRun(this.meta.id, score, {
-          reward: this.meta.reward,
-          previousBest: prevBest,
-          daily: Boolean(this.opts.daily),
-          masteryRank,
-        });
+    // The transaction can finish after navigation, but its UI belongs to this run.
+    if (!this.isCurrent(runId)) return;
     const { leveledUp, newLevel, xpGain } = reward;
-
-    // Daily streak (only when this run came from the daily challenge).
-    let streak = currentStreak();
-    if (this.opts.daily && !practice)
-      streak = recordDailyResult(this.meta.id, score, this.opts.label ?? '');
-
-    // Achievements — evaluated centrally from the run payload + profile, no per-game code.
-    const unlocked = practice
-      ? []
-      : evaluateAchievements(buildContext(this.meta.id, score, custom, streak));
-
     const scoreEl = el('div', { class: 'panel__score' }, ['0']);
     this.countUp(scoreEl, score);
     // New-best delta over the previous record (only when it's actually a new best > 0).
@@ -855,12 +928,16 @@ export class GameHost {
       el('div', { class: 'run-comment' }, [this.gameOverComment(ratio, isBest, practice)]),
       this.performanceGrid(score, prevBest, ratio, custom),
       el('div', { class: 'panel__xp' }, [
-        practice ? t('go.rewardsPaused') : t('go.rewards', { xp: xpGain, chips: reward.tokenGain }),
+        !saved
+          ? t('settings.saveFail')
+          : practice
+            ? t('go.rewardsPaused')
+            : t('go.rewards', { xp: xpGain, chips: reward.tokenGain }),
       ]),
       this.rewardBreakdown(reward.breakdown),
     ];
     if (leveledUp) rows.push(el('div', { class: 'text-ok' }, [t('game.levelUp', { n: newLevel })]));
-    if (this.opts.daily)
+    if (isDaily)
       rows.push(
         el('div', { class: 'daily-progress' }, [
           t('go.dailyTarget', {
@@ -871,7 +948,7 @@ export class GameHost {
       );
 
     // Leaderboard: offer a name entry if the score cracks the local top 10.
-    if (!practice && qualifies(this.meta.id, score)) {
+    if (saved && !practice && !isDaily && qualifies(this.meta.id, score)) {
       rows.push(this.buildNameEntry(score));
     }
 
@@ -919,7 +996,7 @@ export class GameHost {
       ]),
     );
 
-    this.showOverlay(el('div', { class: 'panel' }, rows));
+    this.showOverlay(el('div', { class: 'panel run-summary' }, rows));
     // Announce the result to assistive tech (game state is otherwise visual-only).
     const said = [t('a11y.gameOver', { title, score })];
     if (isBest) said.push(t('game.newBest'));
@@ -1055,12 +1132,21 @@ export class GameHost {
           'button',
           {
             class: 'btn btn--primary',
-            onClick: () => {
+            onClick: async (event: Event) => {
+              const button = event.currentTarget as HTMLButtonElement;
               const name = input.value.trim() || 'YOU';
-              setPlayerName(name);
-              void addEntry(this.meta.id, name, score);
-              audio.sfx('coin');
-              wrap.replaceChildren(el('div', { class: 'text-ok' }, ['✓']));
+              button.disabled = true;
+              try {
+                await addEntry(this.meta.id, name, score);
+                setPlayerName(name);
+                audio.sfx('coin');
+                wrap.replaceChildren(
+                  el('div', { class: 'text-ok', role: 'status' }, [t('game.scoreSaved')]),
+                );
+              } catch {
+                button.disabled = false;
+                reportSaveError();
+              }
             },
           },
           [t('game.save')],
@@ -1098,10 +1184,12 @@ export class GameHost {
     this.setRunning(false);
     this.cleanups.forEach((fn) => fn());
     this.cleanups = [];
-    if (this.startedAt > 0) {
-      addPlayTime(performance.now() - this.startedAt);
-      this.startedAt = 0;
-    }
+    if (!this.opts.practice) addPlayTime(this.activeMs);
+    this.activeMs = 0;
+    if (!this.mounted) return;
+    this.mounted = false;
+    this.clearOverlay();
+    pixi.canvas.removeAttribute('tabindex');
     void wakeLock.release();
     perf.detach();
     if (this.tickFn) pixi.app.ticker.remove(this.tickFn);

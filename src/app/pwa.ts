@@ -1,6 +1,7 @@
 import { el } from '@utils/dom';
 import { t } from '@i18n/index';
 import { icon } from '@ui/icons';
+import { readBrowserPref, writeBrowserPref } from '@utils/browserPrefs';
 
 interface BeforeInstallPromptEvent extends Event {
   prompt(): Promise<void>;
@@ -17,18 +18,18 @@ export function initPwaUx(): void {
   window.addEventListener('beforeinstallprompt', (e) => {
     e.preventDefault();
     deferred = e as BeforeInstallPromptEvent;
-    const sessions = Number(localStorage.getItem('rp:sessions') ?? '0');
-    if (sessions >= 2 && !localStorage.getItem('rp:installDismissed')) showInstallBanner();
+    const sessions = Number(readBrowserPref('rp:sessions') ?? '0');
+    if (sessions >= 2 && !readBrowserPref('rp:installDismissed')) showInstallBanner();
   });
 
   // iOS Safari never fires `beforeinstallprompt`, so guide users to Add-to-Home-Screen
   // manually after they've returned a couple of times (docs/05 §5, audit §8).
-  const sessions = Number(localStorage.getItem('rp:sessions') ?? '0');
+  const sessions = Number(readBrowserPref('rp:sessions') ?? '0');
   if (
     isIosDevice() &&
     !isStandalone() &&
     sessions >= 2 &&
-    !localStorage.getItem('rp:iosHintDismissed')
+    !readBrowserPref('rp:iosHintDismissed')
   ) {
     showIosHint();
   }
@@ -44,7 +45,7 @@ export function initPwaUx(): void {
             class: 'iconbtn',
             'aria-label': t('common.dismiss'),
             onClick: () => {
-              localStorage.setItem('rp:iosHintDismissed', '1');
+              writeBrowserPref('rp:iosHintDismissed', '1');
               banner.remove();
             },
           },
@@ -67,9 +68,14 @@ export function initPwaUx(): void {
             onClick: async () => {
               banner.remove();
               if (!deferred) return;
-              await deferred.prompt();
-              await deferred.userChoice;
+              const prompt = deferred;
               deferred = null;
+              try {
+                await prompt.prompt();
+                await prompt.userChoice;
+              } catch (error) {
+                console.warn('[pwa] install prompt unavailable', error);
+              }
             },
           },
           [t('install.cta')],
@@ -80,7 +86,7 @@ export function initPwaUx(): void {
             class: 'iconbtn',
             'aria-label': t('common.dismiss'),
             onClick: () => {
-              localStorage.setItem('rp:installDismissed', '1');
+              writeBrowserPref('rp:installDismissed', '1');
               banner.remove();
             },
           },
@@ -114,23 +120,89 @@ function isStandalone(): boolean {
   );
 }
 
-/**
- * Non-intrusive "new version available" banner. `reload` is provided by the SW registration
- * (updateSW) and activates the waiting worker before reloading. See docs/05 §4.
- */
-export function updateReadyBanner(reload: () => void): void {
-  if (document.querySelector('.install-banner')) return;
-  const banner = el('div', { class: 'install-banner' }, [
-    el('span', { class: 'install-banner__text' }, [icon('restart'), t('update.text')]),
+let runActive = false;
+let pendingUpdate: (() => Promise<void>) | null = null;
+
+export function setPwaRunActive(active: boolean): void {
+  runActive = active;
+  if (active) document.querySelector('[data-pwa-update]')?.remove();
+  else showPendingUpdate();
+}
+
+export async function activateWaitingWorker(): Promise<void> {
+  const registration = await navigator.serviceWorker.getRegistration();
+  const worker = registration?.waiting;
+  if (worker) {
+    await new Promise<void>((resolve, reject) => {
+      const check = (): void => {
+        if (worker.state === 'activated') finish();
+        else if (worker.state === 'redundant') finish(new Error('service worker was discarded'));
+      };
+      const timer = window.setTimeout(
+        () => finish(new Error('service worker activation timed out')),
+        15_000,
+      );
+      const finish = (error?: Error): void => {
+        window.clearTimeout(timer);
+        worker.removeEventListener('statechange', check);
+        if (error) reject(error);
+        else resolve();
+      };
+      worker.addEventListener('statechange', check);
+      try {
+        worker.postMessage({ type: 'SKIP_WAITING' });
+        check();
+      } catch {
+        finish(new Error('could not message the waiting service worker'));
+      }
+    });
+  }
+  location.reload();
+}
+
+export function updateReadyBanner(reload: () => Promise<void>): void {
+  pendingUpdate = reload;
+  showPendingUpdate();
+}
+
+function showPendingUpdate(): void {
+  if (runActive || !pendingUpdate || document.querySelector('[data-pwa-update]')) return;
+  document.querySelector('.install-banner')?.remove();
+  const reload = pendingUpdate;
+  const status = el('span', { class: 'install-banner__text', role: 'status' }, [
+    icon('restart'),
+    t('update.text'),
+  ]);
+  const banner = el('div', { class: 'install-banner', 'data-pwa-update': true }, [
+    status,
     el('div', { class: 'install-banner__actions' }, [
-      el('button', { class: 'btn btn--primary', onClick: () => reload() }, [t('update.cta')]),
+      el(
+        'button',
+        {
+          class: 'btn btn--primary',
+          onClick: async (event: Event) => {
+            if (runActive) return;
+            const button = event.currentTarget as HTMLButtonElement;
+            button.disabled = true;
+            try {
+              await reload();
+            } catch {
+              status.textContent = t('update.failed');
+              button.disabled = false;
+            }
+          },
+        },
+        [t('update.cta')],
+      ),
       el(
         'button',
         {
           class: 'iconbtn',
           'aria-label': t('common.dismiss'),
-          onClick: (e: Event) =>
-            (e.currentTarget as HTMLElement).closest('.install-banner')?.remove(),
+          onClick: () => {
+            pendingUpdate = null;
+            banner.remove();
+          },
         },
         ['✕'],
       ),

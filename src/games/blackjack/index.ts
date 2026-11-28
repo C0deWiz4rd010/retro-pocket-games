@@ -117,6 +117,16 @@ export default function createGame(ctx: GameContext): Game {
     { label: '-10', x: W * 0.7, y: BTN_Y, w: 60, h: 34, action: 'bet-' },
     { label: 'DEAL', x: W * 0.5, y: BTN_Y - 44, w: 100, h: 38, action: 'deal' },
   ];
+  const buttonVisible = (action: string): boolean => {
+    if (gamePhase === 'dealer') return false;
+    const isBet = action.startsWith('bet') || action === 'deal';
+    return gamePhase === 'player' ? !isBet : isBet;
+  };
+
+  const buttonDisabled = (action: string): boolean =>
+    (action === 'double' && (credits < bet || playerHand.length !== 2)) ||
+    (action === 'surrender' && playerHand.length !== 2);
+
   const btnLabels: Text[] = buttons.map((b) => {
     const t = new Text({
       text: b.label,
@@ -133,22 +143,9 @@ export default function createGame(ctx: GameContext): Game {
     g.rect(0, 0, W, H).fill({ color: 0x0a2a12 });
 
     const drawCard = (card: Card, x: number, y: number): void => {
-      const red = ['♥', '♦'].includes(card.suit);
-      g.roundRect(x, y, cardW, cardH, 5).fill({ color: card.faceUp ? 0xf5f5f5 : 0x1a3a6a });
-      g.roundRect(x, y, cardW, cardH, 5).stroke({ width: 1, color: 0x888888 });
-      if (card.faceUp) {
-        const label = new Text({
-          text: `${card.value}\n${card.suit}`,
-          style: {
-            fontFamily: PIXEL_FONT,
-            fontSize: cardW * 0.3,
-            fill: red ? 0xcc2222 : 0x111111,
-            align: 'left',
-          },
-        });
-        label.position.set(x + 3, y + 2);
-        g.addChild?.(label); // won't work but we'll use separate texts
-      }
+      g.roundRect(x, y, cardW, cardH, 5)
+        .fill({ color: card.faceUp ? 0xf5f5f5 : 0x1a3a6a })
+        .stroke({ width: 1, color: 0x888888 });
     };
 
     // Draw dealer cards
@@ -212,25 +209,13 @@ export default function createGame(ctx: GameContext): Game {
     addTemp(betText);
 
     // Buttons
-    const showBet = gamePhase === 'bet' || gamePhase === 'result';
-    const showPlay = gamePhase === 'player';
-
     buttons.forEach((b, i) => {
-      const isBet = b.action.startsWith('bet') || b.action === 'deal';
-      const isPlay =
-        b.action === 'hit' ||
-        b.action === 'stand' ||
-        b.action === 'double' ||
-        b.action === 'surrender';
-      const visible = (showBet && isBet) || (showPlay && isPlay);
-      if (!visible) {
+      if (!buttonVisible(b.action)) {
         btnLabels[i]!.text = '';
         return;
       }
 
-      const disabled =
-        (b.action === 'double' && (credits < bet || playerHand.length !== 2)) ||
-        (b.action === 'surrender' && playerHand.length !== 2);
+      const disabled = buttonDisabled(b.action);
       g.roundRect(b.x - b.w / 2, b.y - b.h / 2, b.w, b.h, 6)
         .fill({ color: disabled ? 0x333333 : 0x1a4a2a })
         .stroke({ width: 2, color: disabled ? 0x555555 : 0x3ddc84 });
@@ -247,7 +232,7 @@ export default function createGame(ctx: GameContext): Game {
     layer.addChild(t);
   };
   const cleanTemps = (): void => {
-    for (const t of tempTexts) if (t.parent) t.parent.removeChild(t);
+    for (const text of tempTexts) text.destroy();
     tempTexts.length = 0;
   };
 
@@ -336,9 +321,9 @@ export default function createGame(ctx: GameContext): Game {
   };
 
   const offTap = ctx.input.on('tap', ({ x, y }) => {
-    if (gamePhase === 'dealer') return;
-    for (let i = 0; i < buttons.length; i++) {
-      const b = buttons[i]!;
+    if (credits <= 0) return;
+    for (const b of buttons) {
+      if (!buttonVisible(b.action) || buttonDisabled(b.action)) continue;
       if (Math.abs(x - b.x) < b.w / 2 && Math.abs(y - b.y) < b.h / 2) {
         if (b.action === 'hit') hit();
         else if (b.action === 'stand') stand();
@@ -392,6 +377,7 @@ export default function createGame(ctx: GameContext): Game {
     },
     destroy() {
       offTap();
+      cleanTemps();
       layer.destroy({ children: true });
     },
   };

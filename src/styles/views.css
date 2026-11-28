@@ -227,15 +227,18 @@
 
 /* ── Favorite star on tiles ── */
 .tile__fav {
-  position: absolute;
-  top: 4px;
-  right: 6px;
-  z-index: 2;
-  font-size: 16px;
-  line-height: 1;
+  position: relative;
+  z-index: 4;
+  display: grid;
+  place-items: center;
+  flex: 0 0 auto;
+  width: var(--tap);
+  height: var(--tap);
+  margin-inline-end: -5px;
+  padding: 0;
   color: var(--text-muted);
-  padding: 4px;
   background: none;
+  pointer-events: auto;
 }
 .tile__fav.is-fav {
   color: var(--warn);
@@ -428,12 +431,6 @@
 }
 
 /* ── Tile secondary best ── */
-.tile__custom {
-  font-family: var(--font-hud);
-  font-size: 11px;
-  color: var(--text-muted);
-  opacity: 0.8;
-}
 
 /* ── Stronger visible focus ring for keyboard users ── */
 .tile:focus-visible,
@@ -902,20 +899,7 @@ a.statcard--link {
   outline: 2px solid var(--primary);
   outline-offset: -3px;
 }
-/* Let clicks fall through the decorative layers to the stretched link beneath the badges/star. */
-.tile__badges,
 .tile__body,
-.tile__cover,
-.mastery {
+.tile__cover {
   pointer-events: none;
-}
-.tile__fav {
-  z-index: 4;
-  top: 0;
-  right: 0;
-  width: var(--tap);
-  height: var(--tap);
-  display: grid;
-  place-items: center;
-  padding: 0;
 }
